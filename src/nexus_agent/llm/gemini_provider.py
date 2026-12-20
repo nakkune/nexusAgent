@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+from google import genai
+from google.genai import types
+
+from nexus_agent.core.exceptions import ProviderCallError
+from nexus_agent.domain.enums import Role
+from nexus_agent.domain.interfaces import BaseLLMProvider, LLMStreamChunk
+from nexus_agent.domain.schemas import ChatMessage, ModelParams, ToolCall
+
+
+class GeminiProvider(BaseLLMProvider):
+    """Google Gemini (`google-genai`) 비동기 스트리밍 & Function Calling 어댑터."""
+
+    DEFAULT_MODELS = ["gemini-2.5-pro", "gemini-2.5-flash"]
+
+    def __init__(self, api_key: str) -> None:
+        if not api_key:
+            raise ProviderCallError("Gemini API key is required.", recoverable=False)
+        self.client = genai.Client(api_key=api_key)
+
+    async def stream_chat(
+        self,
+        messages: list[ChatMessage],
+        model: str,
+        params: ModelParams,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> AsyncIterator[LLMStreamChunk]:
+        system_parts: list[str] = []
+        contents: list[types.Content] = []
+
+        for msg in messages:
+            if msg.role == Role.SYSTEM:
+                if msg.content:
+                    system_parts.append(msg.content)
+            elif msg.role == Role.USER:
+                contents.append(types.Content(role="user", parts=[types.Part.from_text(text=msg.content)]))
+            elif msg.role == Role.ASSISTANT:
+                parts: list[types.Part] = []
+                if msg.content:
+                    parts.append(types.Part.from_text(text=msg.content))
+                for tc in msg.tool_calls:
+                    parts.append(types.Part.from_function_call(name=tc.name, args=tc.arguments))
+                contents.append(types.Content(role="model", parts=parts or [types.Part.from_text(text="")]))
+            elif msg.role == Role.TOOL:
+                contents.append(
+                    types.Content(
+                        role="user",
+                        parts=[
+                            types.Part.from_function_response(
+                                name=msg.tool_call_id or "tool",
+                                response={"result": msg.content},
+                            )
+                        ],
+                    )
+                )
+
+        gemini_tools = None
+        if tools:
+            decls = [
+                types.FunctionDeclaration(
+                    name=t["function"]["name"],
+                    description=t["function"].get("description", ""),
+                    parameters=t["function"].get("parameters"),
+                )
+                for t in tools
+                if "function" in t
+            ]
+            if decls:
+                gemini_tools = [types.Tool(function_declarations=decls)]
+
+        config = types.GenerateContentConfig(
+            temperature=params.temperature,
+            max_output_tokens=params.max_tokens,
+            top_p=params.top_p,
+            system_instruction="\n\n".join(system_parts) if system_parts else None,
+            tools=gemini_tools,
+        )
+
+        try:
+            stream = await self.client.aio.models.generate_content_stream(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+            async for chunk in stream:
+                if getattr(chunk, "text", None):
+                    yield LLMStreamChunk(type="text_delta", delta=chunk.text)
+                for fc in getattr(chunk, "function_calls", None) or []:
+                    yield LLMStreamChunk(
+                        type="tool_call",
+                        tool_call=ToolCall(
+                            id=f"gem_{uuid.uuid4().hex[:8]}",
+                            name=fc.name,
+                            arguments=dict(fc.args or {}),
+                        ),
+                    )
+                usage = getattr(chunk, "usage_metadata", None)
+                if usage:
+                    yield LLMStreamChunk(
+                        type="usage",
+                        prompt_tokens=int(getattr(usage, "prompt_token_count", 0) or 0),
+                        completion_tokens=int(getattr(usage, "candidates_token_count", 0) or 0),
+                    )
+        except Exception as exc:
+            raise ProviderCallError(f"Gemini request failed: {exc}", recoverable=True) from exc
+
+    async def list_models(self) -> list[str]:
+        return list(self.DEFAULT_MODELS)
+
+    async def health_check(self) -> bool:
+        return True

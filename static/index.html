@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NexusAgent — LLM Chat & FastMCP Platform</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Ctext x='50%25' y='54%25' text-anchor='middle' dominant-baseline='middle' font-size='18'%3E%E2%9A%A1%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">⚡ NexusAgent</div>
+        <select id="presetSelect" title="Agent Preset"></select>
+        <select id="providerSelect" title="LLM Provider"></select>
+        <select id="modelSelect" title="Model"></select>
+      </div>
+      <div class="topbar-right">
+        <span id="costBadge" class="badge">$0.0000</span>
+        <button id="openProvidersBtn">LLM / 로컬 탐지</button>
+        <button id="openMetricsBtn">사용량</button>
+        <button id="themeToggleBtn">☀ / 🌙</button>
+      </div>
+    </header>
+
+    <div class="workspace-grid">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <button id="newChatBtn" class="primary">+ New Chat (Ctrl+K)</button>
+          <input id="convSearchInput" type="search" placeholder="대화 검색..." />
+        </div>
+        <div id="convList" class="conv-list"></div>
+        <div class="sidebar-foot" id="sidebarStatus">준비됨</div>
+      </aside>
+
+      <main class="chat-main">
+        <div class="chat-header">
+          <div id="activeConvTitle" style="font-weight:600;">새 대화</div>
+          <div style="display:flex;gap:6px;">
+            <button id="regenerateBtn" class="small">재생성</button>
+            <button id="exportMdBtn" class="small">Export MD</button>
+            <button id="exportJsonBtn" class="small">Export JSON</button>
+          </div>
+        </div>
+
+        <div id="messagesArea" class="messages-area"></div>
+
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <div class="composer-toolbar">
+              <button id="attachResourceBtn" class="small">@ Resource</button>
+              <button id="insertPromptBtn" class="small">/ Prompt</button>
+              <label class="small" style="cursor:pointer;">
+                📎 파일 첨부
+                <input id="fileInput" type="file" hidden multiple />
+              </label>
+              <span id="attachedChips" class="badge" style="display:none;"></span>
+            </div>
+            <div class="composer-row">
+              <textarea id="chatInput" class="chat-input" placeholder="메시지를 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+              <button id="sendBtn" class="primary">전송</button>
+              <button id="stopBtn" class="danger" style="display:none;">중단 ■</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <aside class="inspector">
+        <div class="section-card">
+          <div class="section-title">Model Parameters</div>
+          <label>Temperature: <span id="tempVal">0.7</span>
+            <input id="tempSlider" type="range" min="0" max="2" step="0.1" value="0.7" style="width:100%;" />
+          </label>
+          <label>Max Tokens:
+            <input id="maxTokensInput" type="number" min="128" max="200000" value="4096" style="width:100%;" />
+          </label>
+        </div>
+
+        <div class="section-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div class="section-title">FastMCP Servers</div>
+            <button id="addMcpBtn" class="small">+ 추가</button>
+          </div>
+          <div id="mcpServerList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        </div>
+
+        <div class="section-card">
+          <div class="section-title">MCP Tool Playground</div>
+          <select id="playgroundToolSelect"></select>
+          <textarea id="playgroundArgs" rows="4" style="font-family:var(--font-mono);font-size:12px;">{}</textarea>
+          <button id="playgroundRunBtn">직접 실행</button>
+          <pre id="playgroundOutput" style="max-height:150px;overflow:auto;display:none;"></pre>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div id="modalBackdrop" class="modal-backdrop">
+    <div class="modal-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong id="modalTitle">Modal</strong>
+        <button id="modalCloseBtn" class="small">닫기</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+app:
+  name: NexusAgent
+  host: 127.0.0.1
+  port: 8000
+  offline_mode: false
+
+agent:
+  max_iterations: 12
+  approval_timeout_seconds: 300
+  context_compaction_ratio: 0.8
+  preserve_recent_turns: 6
+
+logging:
+  level: INFO
+  json_format: false
+
+ui:
+  default_theme: dark
+  app_title: NexusAgent

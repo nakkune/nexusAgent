@@ -1,0 +1,90 @@
+{
+  "servers": [
+    {
+      "id": "workspace_fs",
+      "display_name": "Workspace FileSystem",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/workspace_fs.py"],
+      "env": {
+        "WORKSPACE_ROOT": "./workspace"
+      },
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {
+        "write_file": "REQUIRE_APPROVAL"
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "web_tools",
+      "display_name": "Web Fetch Tools",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/web_tools.py"],
+      "env": {},
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {},
+      "timeout_seconds": 30
+    },
+    {
+      "id": "local_sqlite_utils",
+      "display_name": "Local SQLite & Utils",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/local_sqlite_utils.py"],
+      "env": {
+        "WORKSPACE_ROOT": "./workspace"
+      },
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {},
+      "timeout_seconds": 30
+    },
+    {
+      "id": "weather_tools",
+      "display_name": "Weather Tools (한국 주요 도시 날씨)",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/weather_tools.py"],
+      "env": {},
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {},
+      "timeout_seconds": 30
+    },
+    {
+      "id": "web_qa_playwright",
+      "display_name": "Web QA Playwright (커스텀)",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/web_qa_playwright.py"],
+      "env": {
+        "WORKSPACE_ROOT": "./workspace"
+      },
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {},
+      "timeout_seconds": 60
+    },
+    {
+      "id": "playwright_mcp",
+      "display_name": "Microsoft Playwright MCP (공식)",
+      "transport": "stdio",
+      "command": "C:\\Program Files\\nodejs\\npx.cmd",
+      "args": ["-y", "@playwright/mcp@latest", "--browser", "chrome"],
+      "env": {},
+      "is_builtin": false,
+      "is_enabled": false,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {},
+      "timeout_seconds": 60
+    }
+  ]
+}

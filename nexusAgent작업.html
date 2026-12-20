@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NexusAgent &amp; Ollama 작업 가이드</title>
+  <style>
+    :root {
+      --bg-body: #0b0f17;
+      --bg-surface: #111827;
+      --bg-card: #182235;
+      --bg-code: #080c13;
+      --border: #263349;
+      --text-main: #f1f5f9;
+      --text-sub: #94a3b8;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --font-sans: "Pretendard", "Malgun Gothic", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    [data-theme="light"] {
+      --bg-body: #f4f7fb;
+      --bg-surface: #ffffff;
+      --bg-card: #f8fafc;
+      --bg-code: #0f172a;
+      --border: #cbd5e1;
+      --text-main: #0f172a;
+      --text-sub: #475569;
+      --accent: #2563eb;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --green: #059669;
+      --green-soft: rgba(5, 150, 105, 0.1);
+      --amber: #d97706;
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --red: #dc2626;
+      --red-soft: rgba(220, 38, 38, 0.1);
+      --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg-body);
+      color: var(--text-main);
+      line-height: 1.65;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+
+    header.hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 28px 24px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+
+    .hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .hero h1 {
+      margin: 0 0 6px;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--text-sub);
+      font-size: 14px;
+    }
+
+    .theme-btn {
+      background: var(--bg-card);
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .theme-btn:hover { border-color: var(--accent); }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 18px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-main);
+    }
+    .badge.blue { background: var(--accent-soft); border-color: rgba(59, 130, 246, 0.35); color: var(--accent); }
+    .badge.green { background: var(--green-soft); border-color: rgba(16, 185, 129, 0.35); color: var(--green); }
+    .badge.amber { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.35); color: var(--amber); }
+
+    nav.toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    nav.toc a {
+      text-decoration: none;
+      color: var(--text-sub);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: border-color 0.15s, color 0.15s;
+    }
+    nav.toc a:hover { color: var(--accent); border-color: var(--accent); }
+
+    section {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    section h2 {
+      margin: 0 0 14px;
+      font-size: 19px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    section h3 {
+      margin: 18px 0 8px;
+      font-size: 15px;
+      color: var(--text-main);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .stat-label {
+      font-size: 12px;
+      color: var(--text-sub);
+      margin-bottom: 4px;
+    }
+    .stat-value {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      word-break: break-all;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    th {
+      background: var(--bg-card);
+      color: var(--text-sub);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    code.inline {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--accent);
+      word-break: break-all;
+    }
+
+    .code-box {
+      position: relative;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin: 8px 0 14px;
+      overflow: hidden;
+    }
+
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+      font-size: 12px;
+      color: #94a3b8;
+    }
+
+    .copy-btn {
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.4);
+      border-radius: 6px;
+      padding: 3px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(59, 130, 246, 0.32); }
+    .copy-btn.copied {
+      background: rgba(16, 185, 129, 0.25);
+      border-color: rgba(16, 185, 129, 0.5);
+      color: #6ee7b7;
+    }
+
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #e2e8f0;
+    }
+
+    .callout {
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin: 12px 0;
+      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+    }
+    .callout.info { background: var(--accent-soft); border-color: rgba(59, 130, 246, 0.35); }
+    .callout.warn { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.35); }
+    .callout.danger { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.35); }
+
+    footer {
+      text-align: center;
+      color: var(--text-sub);
+      font-size: 12px;
+      margin-top: 24px;
+    }
+
+    @media (max-width: 820px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      header.hero, section { padding: 18px 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <h1>⚡ NexusAgent &amp; Ollama 작업 가이드</h1>
+          <p>현재 작업 경로, Ollama 연동 소스 파일 매핑, 설치 · 모델 저장소 설정 · 실행 · 상태 확인 · 종료 방법 통합 문서</p>
+        </div>
+        <button class="theme-btn" id="themeToggle">☀ 라이트 모드</button>
+      </div>
+      <div class="badge-row">
+        <span class="badge blue">📅 작업 기준일: 2026-12-19</span>
+        <span class="badge green">🤖 Ollama 0.40.24</span>
+        <span class="badge green">🧠 설치 모델: gemma4:e2b (4.6 GB)</span>
+        <span class="badge amber">💾 모델 저장소: D:\ollama_models</span>
+        <span class="badge">🐍 Python 3.12.16 (uv)</span>
+      </div>
+    </header>
+
+    <nav class="toc">
+      <a href="#paths">1. 현재 작업 경로 &amp; 구조</a>
+      <a href="#ollama-files">2. NexusAgent 내 Ollama 설정 소스</a>
+      <a href="#nexus-run">3. NexusAgent 실행 · 종료 · 테스트</a>
+      <a href="#ollama-install">4. Ollama 설치 &amp; 경로/모델 관리</a>
+      <a href="#ollama-control">5. Ollama 실행 · 상태 확인 · 종료</a>
+      <a href="#troubleshoot">6. 참고 및 문제 해결</a>
+    </nav>
+
+    <!-- 1. 현재 작업 경로 & 구조 -->
+    <section id="paths">
+      <h2>1. 현재 작업 경로 및 프로젝트 구조</h2>
+      <div class="grid-3" style="margin-bottom: 16px;">
+        <div class="stat-card">
+          <div class="stat-label">프로젝트 루트 경로</div>
+          <div class="stat-value">D:\python_dev\Agent_test</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Ollama 실행 파일 경로</div>
+          <div class="stat-value">C:\Users\knh50\AppData\Local\Programs\Ollama\ollama.exe</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Ollama 모델 저장소 (OLLAMA_MODELS)</div>
+          <div class="stat-value">D:\ollama_models</div>
+        </div>
+      </div>
+
+      <div class="callout info">
+        <strong>IDE 참고:</strong> Antigravity IDE에서 <code>File &gt; Open Folder...</code>로
+        <code class="inline">D:\python_dev\Agent_test</code> 폴더를 열면 해당 경로가 기본 활성 워크스페이스로 고정됩니다.
+      </div>
+
+      <h3>주요 디렉토리 및 문서 역할</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>경로</th>
+              <th>역할 및 포함 내용</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code class="inline">Agent기능PRD.md</code></td>
+              <td>NexusAgent 전체 기획·아키텍처·API/DB 스키마·로컬 LLM 명세 PRD 문서</td>
+            </tr>
+            <tr>
+              <td><code class="inline">TASKS.md</code></td>
+              <td>Step 1 ~ Step 8 구현 및 테스트 검증 체크리스트 (전체 완료 체크됨)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\</code></td>
+              <td>핵심 백엔드 소스 (<code class="inline">core</code>, <code class="inline">domain</code>, <code class="inline">db</code>, <code class="inline">llm</code>, <code class="inline">mcp_hub</code>, <code class="inline">agent</code>, <code class="inline">api</code>, <code class="inline">main.py</code>, <code class="inline">cli.py</code>)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">mcp_servers\</code></td>
+              <td>내장 FastMCP 서버 3종 (<code class="inline">workspace_fs.py</code>, <code class="inline">web_tools.py</code>, <code class="inline">local_sqlite_utils.py</code>)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">static\</code></td>
+              <td>Zero-build 3-패널 채팅 Web UI (<code class="inline">index.html</code>, <code class="inline">css\</code>, <code class="inline">js\</code>)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">configs\</code></td>
+              <td><code class="inline">config.yaml</code>, <code class="inline">mcp_servers.json</code>, <code class="inline">security_policy.yaml</code>, <code class="inline">presets\</code></td>
+            </tr>
+            <tr>
+              <td><code class="inline">data\</code></td>
+              <td>SQLite DB (<code class="inline">nexus_agent.db</code>) 및 로컬 Fernet 시크릿 키 저장소</td>
+            </tr>
+            <tr>
+              <td><code class="inline">workspace\</code></td>
+              <td>내장 <code class="inline">workspace_fs</code> FastMCP 서버가 안전하게 접근하는 샌드박스 폴더</td>
+            </tr>
+            <tr>
+              <td><code class="inline">.venv\</code></td>
+              <td><code class="inline">uv</code>로 생성된 Python 3.12 가상환경 (103개 패키지 설치됨)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">tests\</code></td>
+              <td>단위·통합 테스트 (<code class="inline">pytest</code> 기준 12/12 통과)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. NexusAgent 내 Ollama 설정 소스 -->
+    <section id="ollama-files">
+      <h2>2. NexusAgent에서 Ollama 설정·연결을 담당하는 소스 파일</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>파일 경로</th>
+              <th>담당 기능 및 핵심 설정값</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code class="inline">src\nexus_agent\core\config.py</code></td>
+              <td><code class="inline">ollama_base_url</code> (기본 <code class="inline">http://localhost:11434/v1</code>), <code class="inline">local_llm_read_timeout</code> (기본 <code class="inline">240</code>초) 정의 및 <code class="inline">.env</code> 로드</td>
+            </tr>
+            <tr>
+              <td><code class="inline">.env.example</code></td>
+              <td><code class="inline">OLLAMA_BASE_URL</code>, <code class="inline">LOCAL_LLM_READ_TIMEOUT</code> 등 환경변수 템플릿</td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\db\repositories.py</code></td>
+              <td>최초 기동 시 <code class="inline">ollama-local</code> DB 시딩 — 기본 모델 맨 앞에 <code class="inline">gemma4:e2b</code> 등록, <code class="inline">extra_params={"num_ctx": 32768, "keep_alive": "15m"}</code>, <code class="inline">is_local=True</code> ($0.00 비용)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\llm\ollama_provider.py</code></td>
+              <td><code class="inline">OllamaProvider</code> — OpenAI 호환 채팅 상속 + Ollama 네이티브 API (<code class="inline">/api/tags</code>, <code class="inline">/api/ps</code>, <code class="inline">/api/pull</code>)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\llm\openai_compat.py</code></td>
+              <td><code class="inline">OpenAICompatibleProvider</code> — 스트리밍 채팅, Tool Calling, <code class="inline">extra_body</code> 전달, <code class="inline">httpx2</code> 호환 <code class="inline">timeout=float(...)</code> 적용</td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\llm\registry.py</code></td>
+              <td>DB의 <code class="inline">provider_type="ollama"</code> 레코드를 <code class="inline">OllamaProvider</code> 인스턴스로 생성</td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\llm\local_utils.py</code></td>
+              <td><code class="inline">discover_local_runtimes()</code> 자동 포트 탐지, <code class="inline">ThinkTagStreamParser</code> (<code class="inline">&lt;think&gt;</code> 파서), <code class="inline">PromptToolCallFallback</code></td>
+            </tr>
+            <tr>
+              <td><code class="inline">src\nexus_agent\api\providers.py</code></td>
+              <td>프로바이더 CRUD, 연결 테스트(<code class="inline">/test</code>), 로컬 자동 탐지(<code class="inline">/local/discover</code>), 런타임 상태(<code class="inline">/runtime-status</code>), 모델 풀(<code class="inline">/models/pull</code>)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">static\js\main.js</code></td>
+              <td>웹 UI 상단 <strong>LLM / 로컬 탐지</strong> 모달 및 프로바이더 등록·전환 처리</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout info">
+        이미 <code class="inline">data\nexus_agent.db</code>가 생성된 이후에는 DB에 저장된 <code class="inline">llm_providers</code> 값이 우선 적용됩니다.
+        현재 DB의 <code class="inline">ollama-local</code> 모델 목록은 <code class="inline">['gemma4:e2b', 'qwen2.5:7b', 'llama3.1:8b', 'deepseek-r1:8b']</code>로 갱신되어 있습니다.
+      </div>
+    </section>
+
+    <!-- 3. NexusAgent 실행 · 종료 · 테스트 -->
+    <section id="nexus-run">
+      <h2>3. NexusAgent (Agent) 실행 · 활용 · 종료 방법</h2>
+
+      <div class="callout info">
+        <strong>권장 실행 순서:</strong> ① 먼저 <strong>Ollama 서버</strong>가 실행 중인지 확인(섹션 5 참고)한 뒤 →
+        ② <strong>NexusAgent 웹 서버</strong>를 기동하고 → ③ 브라우저에서 <code class="inline">http://127.0.0.1:8000</code>에 접속해 대화를 시작합니다.
+      </div>
+
+      <h3>3-1. Agent 웹 서버 실행 및 종료</h3>
+      <div class="grid-2">
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>기본 실행 (포그라운드 — http://127.0.0.1:8000)</span><button class="copy-btn">복사</button></div>
+            <pre>cd D:\python_dev\Agent_test
+.\.venv\Scripts\nexus-agent.exe serve --host 127.0.0.1 --port 8000</pre>
+          </div>
+          <div class="code-box">
+            <div class="code-header"><span>개발 모드 실행 (코드 수정 시 자동 재시작)</span><button class="copy-btn">복사</button></div>
+            <pre>cd D:\python_dev\Agent_test
+.\.venv\Scripts\nexus-agent.exe serve --host 127.0.0.1 --port 8000 --reload</pre>
+          </div>
+        </div>
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>백그라운드 실행 (창 없이 숨김)</span><button class="copy-btn">복사</button></div>
+            <pre>Set-Location "D:\python_dev\Agent_test"
+Start-Process -FilePath "D:\python_dev\Agent_test\.venv\Scripts\nexus-agent.exe" `
+  -ArgumentList "serve","--host","127.0.0.1","--port","8000" -WindowStyle Hidden</pre>
+          </div>
+          <div class="code-box">
+            <div class="code-header"><span>Agent 서버 종료 방법</span><button class="copy-btn">복사</button></div>
+            <pre># 포그라운드 실행 중이면 터미널에서 Ctrl + C
+# 백그라운드 프로세스 강제 종료:
+Get-Process -Name "nexus-agent" -ErrorAction SilentlyContinue | Stop-Process -Force</pre>
+          </div>
+        </div>
+      </div>
+
+      <h3>3-2. 브라우저에서 Agent &amp; FastMCP 도구 실행하기</h3>
+      <ol style="margin:6px 0 12px;padding-left:20px;font-size:13.5px;color:var(--text-main);">
+        <li>브라우저에서 <code class="inline">http://127.0.0.1:8000</code> 접속</li>
+        <li>상단 바에서 프리셋(<code class="inline">General Assistant</code> 또는 <code class="inline">Code &amp; MCP Engineer</code>), 프로바이더(<code class="inline">Ollama (Local)</code>), 모델(<code class="inline">gemma4:e2b</code>) 확인</li>
+        <li>좌측 <strong>+ New Chat (Ctrl+K)</strong> 클릭 후 프롬프트 전송</li>
+        <li>우측 패널의 <strong>FastMCP Servers</strong>에서 서버별 ON/OFF 토글·로그 확인 및 <strong>MCP Tool Playground</strong>에서 도구 단독 테스트 가능</li>
+        <li>채팅 입력창 위 <strong>@ Resource</strong> / <strong>/ Prompt</strong> 버튼으로 MCP 리소스 첨부 및 프롬프트 템플릿 삽입 가능</li>
+      </ol>
+
+      <div class="table-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>테스트 프롬프트 (복사해서 채팅창에 입력)</th>
+              <th>동작 및 정책</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code class="inline">workspace 안에 어떤 파일이 있는지 목록을 보고 README.md를 요약해줘</code></td>
+              <td><code class="inline">workspace_fs__list_dir</code> → <code class="inline">read_file</code> 자동 실행 (<strong>AUTO_ALLOW</strong>)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">notes/todo.md 파일을 만들어서 FastMCP 테스트 체크리스트를 작성해줘</code></td>
+              <td><code class="inline">workspace_fs__write_file</code> 호출 시 노란색 <strong>HITL 승인 카드</strong> 표시 (1회 승인 / 세션 허용 / 인자 수정 / 거부)</td>
+            </tr>
+            <tr>
+              <td><code class="inline">현재 서울 시간과 workspace/README.md의 sha256 해시를 알려줘</code></td>
+              <td><code class="inline">local_sqlite_utils__current_time</code> · <code class="inline">compute_hash</code> 자동 실행 (<strong>AUTO_ALLOW</strong>)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>3-3. Agent-as-MCP-Server 모드 실행 및 외부 클라이언트 연결</h3>
+      <div class="grid-2">
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>HTTP 스트리밍 모드 (포트 8090)</span><button class="copy-btn">복사</button></div>
+            <pre>cd D:\python_dev\Agent_test
+.\.venv\Scripts\nexus-agent.exe mcp-serve --transport streamable-http --port 8090</pre>
+          </div>
+          <div class="code-box">
+            <div class="code-header"><span>STDIO 모드 (로컬 MCP 클라이언트 연동용)</span><button class="copy-btn">복사</button></div>
+            <pre>cd D:\python_dev\Agent_test
+.\.venv\Scripts\nexus-agent.exe mcp-serve --transport stdio</pre>
+          </div>
+        </div>
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>외부 MCP 클라이언트 설정 예시 (Claude Desktop / Cursor)</span><button class="copy-btn">복사</button></div>
+            <pre>{
+  "mcpServers": {
+    "nexus-agent": {
+      "command": "D:\\python_dev\\Agent_test\\.venv\\Scripts\\nexus-agent.exe",
+      "args": ["mcp-serve", "--transport", "stdio"],
+      "cwd": "D:\\python_dev\\Agent_test"
+    }
+  }
+}</pre>
+          </div>
+        </div>
+      </div>
+
+      <h3>3-4. CLI 진단 · DB 초기화 · 자동 테스트</h3>
+      <div class="code-box">
+        <div class="code-header"><span>PowerShell — doctor / db-init / pytest</span><button class="copy-btn">복사</button></div>
+        <pre>cd D:\python_dev\Agent_test
+
+# 환경 및 로컬 LLM(Ollama 등) 연결 상태 진단
+.\.venv\Scripts\nexus-agent.exe doctor
+
+# SQLite DB 테이블 초기화 (필요 시)
+.\.venv\Scripts\nexus-agent.exe db-init
+
+# 전체 단위 · 통합 테스트 실행 (12/12 PASS)
+&amp; "$env:USERPROFILE\.local\bin\uv.exe" run pytest -v</pre>
+      </div>
+    </section>
+
+    <!-- 4. Ollama 설치 & 모델 저장 경로 설정 -->
+    <section id="ollama-install">
+      <h2>4. Ollama 설치 · 모델 저장 경로(D:\ollama_models) 설정 · 모델 관리</h2>
+
+      <h3>4-1. Ollama 설치 (Windows winget)</h3>
+      <div class="code-box">
+        <div class="code-header"><span>PowerShell — 설치 및 버전 확인</span><button class="copy-btn">복사</button></div>
+        <pre>winget install --id=Ollama.Ollama -e --accept-source-agreements --accept-package-agreements
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" --version</pre>
+      </div>
+      <p style="font-size:13px;color:var(--text-sub);margin-top:-6px;">
+        현재 PC에는 <strong>Ollama 0.40.24</strong>가 <code class="inline">C:\Users\knh50\AppData\Local\Programs\Ollama\ollama.exe</code>에 이미 설치되어 있습니다.
+      </p>
+
+      <h3>4-2. 모델 저장 경로를 D:\ollama_models로 영구 설정</h3>
+      <div class="code-box">
+        <div class="code-header"><span>PowerShell — 사용자 환경변수 OLLAMA_MODELS 설정</span><button class="copy-btn">복사</button></div>
+        <pre>New-Item -ItemType Directory -Force -Path "D:\ollama_models" | Out-Null
+[Environment]::SetEnvironmentVariable("OLLAMA_MODELS", "D:\ollama_models", "User")
+
+# 설정값 확인
+[Environment]::GetEnvironmentVariable("OLLAMA_MODELS", "User")</pre>
+      </div>
+      <div class="callout warn">
+        <strong>참고:</strong> 환경변수를 새로 등록하거나 변경한 뒤에는 <strong>새 PowerShell 창</strong>을 열고 Ollama를 실행해야 변경된 <code class="inline">OLLAMA_MODELS</code> 경로가 적용됩니다. (현재 PC에는 이미 영구 등록되어 있습니다.)
+      </div>
+
+      <h3>4-3. 모델 다운로드 · 목록 · 상세 확인 · 삭제</h3>
+      <div class="code-box">
+        <div class="code-header"><span>PowerShell — 모델 관리 명령어</span><button class="copy-btn">복사</button></div>
+        <pre># 현재 설치된 gemma4:e2b (약 4.6 GB) 다운로드
+ollama pull gemma4:e2b
+
+# (선택) 더 큰 모델이 필요할 때
+ollama pull gemma4:e4b
+
+# 설치된 모델 목록 조회
+ollama list
+
+# 모델 상세 정보(양자화, 컨텍스트, 파라미터) 확인
+ollama show gemma4:e2b
+
+# 모델 삭제
+ollama rm gemma4:e2b
+
+# D:\ollama_models 실제 사용 용량 확인
+Get-ChildItem "D:\ollama_models" -Recurse -File | Measure-Object -Property Length -Sum | ForEach-Object {
+  "{0:N2} GB ({1} files)" -f ($_.Sum / 1GB), $_.Count
+}</pre>
+      </div>
+    </section>
+
+    <!-- 5. Ollama 실행 · 상태 확인 · 종료 -->
+    <section id="ollama-control">
+      <h2>5. Ollama + gemma4:e2b 백엔드 구동 · 상태 확인 · 종료 상세 가이드</h2>
+
+      <div class="callout info">
+        <strong>백엔드 2계층 구조 이해:</strong><br/>
+        ① <strong>Ollama 백엔드 서버</strong>(<code class="inline">ollama serve</code>, 포트 <code class="inline">11434</code>)가 API 요청을 대기하고,<br/>
+        ② <strong><code class="inline">gemma4:e2b</code> 모델</strong>이 필요 시 디스크(<code class="inline">D:\ollama_models</code>)에서 RAM/VRAM으로 적재되어 추론을 처리합니다.<br/>
+        따라서 <em>모델만 메모리에서 내릴지</em>, <em>Ollama 서버 전체를 종료할지</em> 선택해서 제어할 수 있습니다.
+      </div>
+
+      <h3>5-1. 백엔드 서버 구동 &amp; gemma4:e2b 사전 적재(Warm-up)</h3>
+      <div class="grid-2">
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>방법 A: 포그라운드 실행 (로그 화면에서 직접 확인)</span><button class="copy-btn">복사</button></div>
+            <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+$env:OLLAMA_KEEP_ALIVE = "30m"   # 30분간 메모리 유지 (영구 상주는 "-1")
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" serve</pre>
+          </div>
+          <div class="code-box">
+            <div class="code-header"><span>방법 B: 백그라운드 실행 (창 없이 숨김)</span><button class="copy-btn">복사</button></div>
+            <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+$env:OLLAMA_KEEP_ALIVE = "30m"
+Start-Process -FilePath "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" `
+  -ArgumentList "serve" -WindowStyle Hidden `
+  -RedirectStandardOutput "D:\ollama_models\ollama_out.log" `
+  -RedirectStandardError "D:\ollama_models\ollama_err.log"</pre>
+          </div>
+        </div>
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>원클릭: 백엔드 기동 + gemma4:e2b 메모리 사전 적재</span><button class="copy-btn">복사</button></div>
+            <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+$env:OLLAMA_KEEP_ALIVE = "30m"   # 영구 상주 원하면 "-1" 로 변경
+$ollama = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+
+# 1) Ollama 서버가 꺼져 있으면 백그라운드로 실행
+if (-not (Get-Process -Name "ollama" -ErrorAction SilentlyContinue)) {
+  Start-Process -FilePath $ollama -ArgumentList "serve" -WindowStyle Hidden `
+    -RedirectStandardOutput "D:\ollama_models\ollama_out.log" `
+    -RedirectStandardError "D:\ollama_models\ollama_err.log"
+}
+
+# 2) 11434 포트 응답 대기
+for ($i = 0; $i -lt 30; $i++) {
+  try {
+    Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 2 | Out-Null
+    break
+  } catch { Start-Sleep -Milliseconds 500 }
+}
+
+# 3) gemma4:e2b 모델을 RAM/VRAM에 미리 적재 (첫 채팅 지연 제거)
+$warmup = @{ model = "gemma4:e2b"; keep_alive = "30m" } | ConvertTo-Json
+Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/generate" -Method Post `
+  -ContentType "application/json" -Body $warmup | Out-Null
+
+# 4) 적재 상태 확인
+&amp; $ollama ps</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="code-box">
+          <div class="code-header"><span>옵션: 같은 LAN의 다른 PC에서도 접속 허용 시</span><button class="copy-btn">복사</button></div>
+          <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+$env:OLLAMA_HOST = "0.0.0.0:11434"   # 기본은 127.0.0.1 (로컬 전용)
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" serve</pre>
+        </div>
+        <div class="code-box">
+          <div class="code-header"><span>백그라운드 로그 실시간 확인 (Ctrl+C로 보기 종료)</span><button class="copy-btn">복사</button></div>
+          <pre>Get-Content "D:\ollama_models\ollama_err.log" -Tail 30 -Wait</pre>
+        </div>
+      </div>
+
+      <h3>💬 D:\ollama_models에 저장된 gemma4:e2b 바로 실행 명령어</h3>
+      <div class="callout info">
+        <strong>경로 참고:</strong> 다운로드된 모델은 <code class="inline">D:\ollama_models</code>에 저장되어 있습니다.
+        아래 명령어는 <code class="inline">OLLAMA_MODELS=D:\ollama_models</code>를 명시해 어느 창에서나 <code class="inline">gemma4:e2b</code>를 정확히 불러옵니다.
+      </div>
+      <div class="grid-2">
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>PowerShell — 서버 자동 기동 후 대화 실행 (/bye 종료)</span><button class="copy-btn">복사</button></div>
+            <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+$ollama = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+if (-not (Get-Process -Name "ollama" -ErrorAction SilentlyContinue)) {
+  Start-Process -FilePath $ollama -ArgumentList "serve" -WindowStyle Hidden
+  Start-Sleep -Seconds 2
+}
+&amp; $ollama run gemma4:e2b</pre>
+          </div>
+          <div class="code-box">
+            <div class="code-header"><span>PowerShell — 한 줄 질문 단건 실행</span><button class="copy-btn">복사</button></div>
+            <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" run gemma4:e2b "안녕하세요! 간단히 자기소개해 주세요."</pre>
+          </div>
+        </div>
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>CMD (명령 프롬프트) — 대화 실행 (/bye 종료)</span><button class="copy-btn">복사</button></div>
+            <pre>set OLLAMA_MODELS=D:\ollama_models
+"%LOCALAPPDATA%\Programs\Ollama\ollama.exe" run gemma4:e2b</pre>
+          </div>
+          <div class="code-box">
+            <div class="code-header"><span>올인원 PowerShell — gemma4:e2b + NexusAgent 한 번에 실행</span><button class="copy-btn">복사</button></div>
+            <pre>$env:OLLAMA_MODELS = "D:\ollama_models"
+Start-Process -FilePath "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" -ArgumentList "serve" -WindowStyle Hidden
+Start-Sleep -Seconds 2
+Set-Location "D:\python_dev\Agent_test"
+.\.venv\Scripts\nexus-agent.exe serve --host 127.0.0.1 --port 8000</pre>
+          </div>
+        </div>
+      </div>
+
+      <h3>🔍 실행 상태 · 포트 · 메모리 적재 모델 확인</h3>
+      <div class="code-box">
+        <div class="code-header"><span>PowerShell — 헬스 체크 &amp; API 응답 확인</span><button class="copy-btn">복사</button></div>
+        <pre># 1) 실행 중인 Ollama 프로세스 확인
+Get-Process -Name "*ollama*" -ErrorAction SilentlyContinue | Select-Object Name, Id, CPU, StartTime
+
+# 2) 11434 포트 리슨 확인
+netstat -ano | findstr 11434
+
+# 3) 설치된 모델 목록 API 조회
+Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" | ConvertTo-Json -Depth 4
+
+# 4) 현재 RAM/VRAM에 적재된 모델 확인
+ollama ps
+Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/ps" | ConvertTo-Json -Depth 4</pre>
+      </div>
+
+      <h3>⏹ 5-4. 종료 방법 (단계별 상세 가이드)</h3>
+      <div class="grid-2">
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>1단계: gemma4:e2b 모델만 메모리에서 해제 (서버 유지)</span><button class="copy-btn">복사</button></div>
+            <pre># 방법 A: CLI로 언로드
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" stop gemma4:e2b
+
+# 방법 B: REST API로 즉시 언로드 (keep_alive: 0)
+$unload = @{ model = "gemma4:e2b"; keep_alive = 0 } | ConvertTo-Json
+Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/generate" -Method Post `
+  -ContentType "application/json" -Body $unload | Out-Null
+
+# 메모리 해제 확인 (비어 있으면 정상)
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" ps</pre>
+          </div>
+        </div>
+        <div>
+          <div class="code-box">
+            <div class="code-header"><span>2단계: Ollama 백엔드 서버 안전 종료</span><button class="copy-btn">복사</button></div>
+            <pre># 포그라운드 창에서 실행 중이면 Ctrl + C 로 종료
+# 백그라운드 / 트레이 앱까지 안전 종료:
+&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" stop gemma4:e2b 2&gt;$null
+Get-Process -Name "ollama", "ollama app" -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# 11434 포트 해제 확인 (아무것도 출력되지 않으면 완전 종료됨)
+netstat -ano | findstr 11434</pre>
+          </div>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="code-box">
+          <div class="code-header"><span>3단계 (강제): 11434 포트 점유 PID로 정확히 종료</span><button class="copy-btn">복사</button></div>
+          <pre>$conns = Get-NetTCPConnection -LocalPort 11434 -State Listen -ErrorAction SilentlyContinue
+if ($conns) {
+  $conns | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object {
+    Write-Output "종료 PID: $_"
+    Stop-Process -Id $_ -Force
+  }
+} else {
+  Write-Output "11434 포트를 사용 중인 프로세스가 없습니다."
+}</pre>
+        </div>
+        <div class="code-box">
+          <div class="code-header"><span>일괄 종료: gemma4:e2b + Ollama + NexusAgent 모두 종료</span><button class="copy-btn">복사</button></div>
+          <pre>&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" stop gemma4:e2b 2&gt;$null
+Get-Process -Name "ollama", "ollama app", "nexus-agent" -ErrorAction SilentlyContinue | Stop-Process -Force
+Write-Output "Ollama 및 NexusAgent 프로세스 종료 완료"
+Get-Process -Name "*ollama*", "*nexus*" -ErrorAction SilentlyContinue</pre>
+        </div>
+      </div>
+
+      <h3>한글 단건 API 추론 테스트 (UTF-8 안전 버전)</h3>
+      <div class="code-box">
+        <div class="code-header"><span>PowerShell — /v1/chat/completions 테스트</span><button class="copy-btn">복사</button></div>
+        <pre>$body = @{
+  model = "gemma4:e2b"
+  messages = @(@{ role = "user"; content = "안녕하세요! 한 줄로 자기소개해 주세요." })
+  stream = $false
+} | ConvertTo-Json -Depth 5
+
+$raw = Invoke-WebRequest -Uri "http://127.0.0.1:11434/v1/chat/completions" `
+  -Method Post -ContentType "application/json; charset=utf-8" `
+  -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -UseBasicParsing
+$json = [System.Text.Encoding]::UTF8.GetString($raw.RawContentStream.ToArray()) | ConvertFrom-Json
+$json.choices[0].message.content</pre>
+      </div>
+    </section>
+
+    <!-- 6. 참고 및 문제 해결 -->
+    <section id="troubleshoot">
+      <h2>6. 참고 및 자주 발생하는 문제 해결</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>증상</th>
+              <th>원인</th>
+              <th>해결 방법</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code class="inline">TypeError: Invalid timeout ... httpx.Timeout</code></td>
+              <td><code class="inline">openai 3.66.0</code> SDK가 내부적으로 <code class="inline">httpx2</code> 사용</td>
+              <td><strong>해결 완료</strong> — <code class="inline">openai_compat.py</code>에서 <code class="inline">timeout=float(timeout_seconds)</code>로 수정 및 회귀 테스트 통과</td>
+            </tr>
+            <tr>
+              <td><code class="inline">ollama</code> 명령을 찾을 수 없음</td>
+              <td>설치 직후 기존 터미널의 <code class="inline">PATH</code> 미갱신</td>
+              <td>터미널 재시작 또는 전체 경로 <code class="inline">&amp; "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"</code> 사용</td>
+            </tr>
+            <tr>
+              <td><code class="inline">ollama list</code>에 모델이 안 보임</td>
+              <td><code class="inline">OLLAMA_MODELS</code> 없이 실행되어 <code class="inline">C:\Users\...\models</code>를 참조</td>
+              <td>Ollama 종료 후 <code class="inline">$env:OLLAMA_MODELS = "D:\ollama_models"</code> 설정 상태에서 <code class="inline">ollama serve</code> 재기동</td>
+            </tr>
+            <tr>
+              <td>PowerShell 콘솔에서 한글 응답이 깨져 보임</td>
+              <td>PowerShell 5.1 <code class="inline">Invoke-RestMethod</code>의 기본 UTF-8 디코딩 이슈</td>
+              <td>브라우저(NexusAgent Web UI)는 정상 출력되며, 콘솔 테스트 시 위 <strong>UTF-8 안전 버전</strong> 스크립트 사용</td>
+            </tr>
+            <tr>
+              <td>첫 질문 응답이 20~60초 걸림</td>
+              <td>모델 Cold-start 로딩(디스크 → RAM/VRAM 적재)</td>
+              <td><code class="inline">keep_alive: "15m"</code>이 설정되어 있어 첫 응답 이후에는 15분간 메모리에 유지되어 빠르게 응답함</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>🔧 ollama run 실행 시 다시 pull 되거나 404가 날 때 해결 방법</h3>
+      <div class="callout warn">
+        <strong>원인 2가지:</strong><br/>
+        ① <code class="inline">OLLAMA_MODELS</code>는 <code class="inline">ollama run</code>이 아니라 <strong>백그라운드 서버(<code class="inline">ollama serve</code> / 트레이 앱 <code class="inline">ollama app.exe</code>)</strong>가 읽습니다. 이미 떠 있는 프로세스를 먼저 완전히 종료 후 재시작해야 적용됩니다.<br/>
+        ② <strong>PowerShell</strong>에서는 <code class="inline">set</code> 명령이 환경변수로 적용되지 않습니다. 반드시 <code class="inline">$env:OLLAMA_MODELS = "D:\ollama_models"</code> 문법을 사용해야 합니다.
+      </div>
+      <div class="grid-2">
+        <div class="code-box">
+          <div class="code-header"><span>PowerShell 사용 시 (그대로 복사 · 실행)</span><button class="copy-btn">복사</button></div>
+          <pre># 1) 기존 트레이 앱 &amp; 서버 완전 종료
+Get-Process -Name "ollama", "ollama app" -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# 2) PowerShell 환경변수 지정 ($env: 필수)
+$env:OLLAMA_MODELS = "D:\ollama_models"
+
+# 3) 위 환경변수를 물려받아 Ollama 서버 새로 실행
+Start-Process -FilePath "C:\Users\knh50\AppData\Local\Programs\Ollama\ollama.exe" -ArgumentList "serve" -WindowStyle Hidden
+Start-Sleep -Seconds 2
+
+# 4) gemma4:e2b 가 바로 보이는지 확인 (여기서 보이면 다시 pull 하지 않음)
+ollama list
+ollama run gemma4:e2b</pre>
+        </div>
+        <div class="code-box">
+          <div class="code-header"><span>CMD (명령 프롬프트) 사용 시 (그대로 복사 · 실행)</span><button class="copy-btn">복사</button></div>
+          <pre>:: 1) 기존 서버 및 트레이 앱 완전 종료
+taskkill /F /IM ollama.exe /IM "ollama app.exe"
+
+:: 2) 환경변수 지정 후 서버 재기동
+set OLLAMA_MODELS=D:\ollama_models
+start /B "" "C:\Users\knh50\AppData\Local\Programs\Ollama\ollama.exe" serve
+timeout /t 2
+
+:: 3) 모델 확인 후 바로 실행
+ollama list
+ollama run gemma4:e2b</pre>
+        </div>
+      </div>
+      <div class="callout info">
+        <strong>팁:</strong> <code class="inline">ollama list</code>에 <strong><code class="inline">gemma4:e2b</code></strong>가 보이면 성공입니다.
+        실수로 C 드라이브에 다시 받아지기 시작한 임시 파일이 있다면 <code class="inline">C:\Users\knh50\.ollama\models</code> 폴더를 비우셔도 <code class="inline">D:\ollama_models</code>에는 영향이 없습니다.
+      </div>
+
+      <div class="callout danger">
+        <strong>Antigravity 백그라운드 데몬 참고:</strong> 현재 대화 세션 안에서 띄운 Ollama 백그라운드 데몬은 IDE나 에이전트 서버가 재시작되면 자동 종료됩니다.
+        상시 사용하려면 PC 재부팅 후 Windows 시작 메뉴에서 <strong>Ollama 앱</strong>을 실행하거나 별도 PowerShell 창에서 <code class="inline">ollama serve</code>를 띄워두세요.
+      </div>
+    </section>
+
+    <footer>
+      NexusAgent &amp; Ollama 작업 가이드 · 저장 위치: <code class="inline">D:\python_dev\Agent_test\nexusAgent작업.html</code> · 오프라인 단일 파일 HTML
+    </footer>
+  </div>
+
+  <script>
+    const themeBtn = document.getElementById("themeToggle");
+    themeBtn.addEventListener("click", () => {
+      const root = document.documentElement;
+      const isDark = root.getAttribute("data-theme") !== "light";
+      root.setAttribute("data-theme", isDark ? "light" : "dark");
+      themeBtn.textContent = isDark ? "🌙 다크 모드" : "☀ 라이트 모드";
+    });
+
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const pre = btn.closest(".code-box").querySelector("pre");
+        try {
+          await navigator.clipboard.writeText(pre.innerText);
+          const orig = btn.textContent;
+          btn.textContent = "복사됨!";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = orig;
+            btn.classList.remove("copied");
+          }, 1500);
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents(pre);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          btn.textContent = "선택됨 (Ctrl+C)";
+        }
+      });
+    });
+  </script>
+</body>
+</html>

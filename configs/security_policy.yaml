@@ -1,0 +1,20 @@
+global_default_policy: REQUIRE_APPROVAL
+
+deny_argument_patterns:
+  - pattern: "(^|[\\\\/])\\.env($|\\.)"
+    reason: ".env 파일 접근은 보안 정책상 차단됩니다."
+  - pattern: "\\.\\.[\\\\/]"
+    reason: "상위 경로 탐색(..) 패턴은 차단됩니다."
+  - pattern: "(^|[\\\\/])\\.git([\\\\/]|$)"
+    reason: ".git 디렉토리 직접 접근은 차단됩니다."
+
+read_only_tool_hints:
+  - list_
+  - read_
+  - get_
+  - search_
+  - current_time
+  - format_json
+  - compute_hash
+  - query_sqlite_readonly
+  - fetch_
