@@ -1,6 +1,39 @@
 import { apiRequest } from "/static/js/api_client.js";
 import { renderMarkdownSafe } from "/static/js/markdown_renderer.js";
 
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function renderDiffHtml(unifiedDiff) {
+  if (!unifiedDiff) return "";
+  const lines = String(unifiedDiff).split(/\r?\n/);
+  const rendered = lines
+    .map((line) => {
+      const esc = escapeHtml(line);
+      if (line.startsWith("+++") || line.startsWith("---")) {
+        return `<span class="diff-line diff-meta">${esc}</span>`;
+      }
+      if (line.startsWith("@@")) {
+        return `<span class="diff-line diff-hunk">${esc}</span>`;
+      }
+      if (line.startsWith("+")) {
+        return `<span class="diff-line diff-add">${esc}</span>`;
+      }
+      if (line.startsWith("-")) {
+        return `<span class="diff-line diff-del">${esc}</span>`;
+      }
+      return `<span class="diff-line">${esc}</span>`;
+    })
+    .join("");
+  return `<div class="diff-viewer">${rendered}</div>`;
+}
+
 export function renderEmptyState(area, presets, onSamplePrompt) {
   area.innerHTML = `
     <div class="empty-state">
@@ -75,6 +108,23 @@ export function renderConversationMessages(area, convData, onEditMessage, lastTu
     const bubble = document.createElement("div");
     bubble.className = "msg-bubble";
     bubble.innerHTML = renderMarkdownSafe(m.content || "");
+    if (m.role === "user" && Array.isArray(m.attachments) && m.attachments.length) {
+      const attWrap = document.createElement("div");
+      attWrap.className = "chat-img-wrap";
+      for (const att of m.attachments) {
+        if (att && att.content_base64 && String(att.mime_type || "").startsWith("image/")) {
+          const img = document.createElement("img");
+          img.className = "chat-screenshot-img";
+          img.src = `data:${att.mime_type};base64,${att.content_base64}`;
+          img.alt = att.filename || "attached image";
+          img.loading = "lazy";
+          attWrap.appendChild(img);
+        }
+      }
+      if (attWrap.children.length) {
+        bubble.appendChild(attWrap);
+      }
+    }
     row.appendChild(bubble);
     area.appendChild(row);
   }
@@ -97,15 +147,21 @@ export function buildToolCardElement(te) {
   card.dataset.toolExecId = te.id || te.tool_execution_id || "";
   const status = te.status || "running";
   const preview = te.result_payload || te.preview || "";
+  const previewStr = typeof preview === "string" ? preview : JSON.stringify(preview);
+  const imgMatch = previewStr.match(/\/api\/v1\/workspace\/screenshots\/[A-Za-z0-9._-]+/);
+  const inlineImgHtml = imgMatch
+    ? `<div class="chat-img-wrap"><a href="${escapeHtml(imgMatch[0])}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(imgMatch[0])}" alt="screenshot" class="chat-screenshot-img" loading="lazy" /></a></div><div class="tool-img-actions"><button class="small explain-screenshot-btn" data-img-url="${escapeHtml(imgMatch[0])}">🔍 이 화면 설명해줘</button></div>`
+    : "";
   card.innerHTML = `
     <div class="tool-card-header">
-      <span>🔧 ${te.namespaced_tool}</span>
-      <span class="status-pill status-${status}">${status} ${te.duration_ms ? `· ${te.duration_ms}ms` : ""}</span>
+      <span>🔧 ${escapeHtml(te.namespaced_tool)}</span>
+      <span class="status-pill status-${escapeHtml(status)}">${escapeHtml(status)} ${te.duration_ms ? `· ${te.duration_ms}ms` : ""}</span>
     </div>
+    ${inlineImgHtml}
     <details style="margin-top:6px;">
       <summary style="cursor:pointer;color:var(--text-secondary);">인자 & 결과</summary>
-      <pre>${JSON.stringify(te.arguments || {}, null, 2)}</pre>
-      ${preview ? `<pre>${String(preview).slice(0, 1500)}</pre>` : ""}
+      <pre>${escapeHtml(JSON.stringify(te.arguments || {}, null, 2))}</pre>
+      ${previewStr ? `<pre>${escapeHtml(previewStr.slice(0, 1500))}</pre>` : ""}
     </details>
   `;
   return card;
@@ -184,8 +240,17 @@ export function createLiveAssistantRow(area) {
       const card = document.createElement("div");
       card.className = "approval-card";
       card.id = `apr-${data.approval_id}`;
+      const diffHtml = data.diff_preview
+        ? `<div class="approval-diff-preview">${renderDiffHtml(data.diff_preview)}</div>`
+        : "";
+      const cmdHtml =
+        data.namespaced_tool === "code_exec__run_command" && data.arguments && data.arguments.command
+          ? `<div class="approval-cmd-preview">$ ${escapeHtml(data.arguments.command)}</div>`
+          : "";
       card.innerHTML = `
-        <strong>⚠ 승인 필요: ${data.namespaced_tool}</strong>
+        <strong>⚠ 승인 필요: ${escapeHtml(data.namespaced_tool)}</strong>
+        ${cmdHtml}
+        ${diffHtml}
         <textarea>${JSON.stringify(data.arguments || {}, null, 2)}</textarea>
         <div class="approval-actions">
           <button class="primary small" data-dec="approved_once">1회 승인</button>
@@ -218,6 +283,36 @@ export function createLiveAssistantRow(area) {
         };
       });
       toolsContainer.appendChild(card);
+      area.scrollTop = area.scrollHeight;
+    },
+    addFileDiff(data) {
+      const box = document.createElement("details");
+      box.className = "tool-card";
+      box.open = true;
+      box.innerHTML = `
+        <summary class="tool-card-header" style="cursor:pointer;">
+          <span>📄 ${escapeHtml(data.operation)}: <code>${escapeHtml(data.rel_path)}</code></span>
+          <span><span class="diff-stat-add">+${Number(data.additions || 0)}</span> <span class="diff-stat-del">-${Number(data.deletions || 0)}</span></span>
+        </summary>
+        ${renderDiffHtml(data.unified_diff || "")}
+      `;
+      toolsContainer.appendChild(box);
+      area.scrollTop = area.scrollHeight;
+    },
+    addSubagentStart(data) {
+      const card = document.createElement("div");
+      card.className = "subagent-card";
+      card.dataset.subagentId = data.subagent_id || "";
+      card.innerHTML = `<strong>🧭 Subagent (${escapeHtml(data.focus || "explore")}) 실행 중...</strong><div style="margin-top:4px;color:var(--text-secondary);">${escapeHtml(data.task || "")}</div>`;
+      toolsContainer.appendChild(card);
+      area.scrollTop = area.scrollHeight;
+    },
+    updateSubagentResult(data) {
+      const card = toolsContainer.querySelector(`[data-subagent-id="${data.subagent_id}"]`);
+      if (card) {
+        const badge = data.is_error ? "❌ 오류" : `✔ 완료 (${data.iterations || 0}턴)`;
+        card.innerHTML = `<strong>🧭 Subagent ${badge}</strong><pre style="margin:6px 0 0;max-height:140px;overflow:auto;">${escapeHtml(String(data.summary || "").slice(0, 1500))}</pre>`;
+      }
       area.scrollTop = area.scrollHeight;
     },
   };

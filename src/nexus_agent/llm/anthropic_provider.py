@@ -12,6 +12,18 @@ from nexus_agent.domain.interfaces import BaseLLMProvider, LLMStreamChunk
 from nexus_agent.domain.schemas import ChatMessage, ModelParams, ToolCall
 
 
+def _append_anthropic_user_blocks(out: list[dict[str, Any]], blocks: list[dict[str, Any]]) -> None:
+    if out and out[-1]["role"] == "user":
+        prev = out[-1]["content"]
+        if isinstance(prev, str):
+            prev_blocks = [{"type": "text", "text": prev}] if prev else []
+        else:
+            prev_blocks = list(prev)
+        out[-1]["content"] = [*prev_blocks, *blocks]
+    else:
+        out.append({"role": "user", "content": blocks})
+
+
 def _to_anthropic_payload(messages: list[ChatMessage]) -> tuple[str | None, list[dict[str, Any]]]:
     system_parts: list[str] = []
     out: list[dict[str, Any]] = []
@@ -22,17 +34,15 @@ def _to_anthropic_payload(messages: list[ChatMessage]) -> tuple[str | None, list
                 system_parts.append(msg.content)
             continue
         if msg.role == Role.TOOL:
-            out.append(
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": msg.tool_call_id or "",
-                            "content": msg.content,
-                        }
-                    ],
-                }
+            _append_anthropic_user_blocks(
+                out,
+                [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": msg.tool_call_id or "",
+                        "content": msg.content,
+                    }
+                ],
             )
             continue
         if msg.role == Role.ASSISTANT:
@@ -52,10 +62,26 @@ def _to_anthropic_payload(messages: list[ChatMessage]) -> tuple[str | None, list
             continue
 
         text_body = msg.content
+        image_blocks: list[dict[str, Any]] = []
         for att in msg.attachments:
             if att.extracted_text:
                 text_body += f"\n\n[Attached File: {att.filename}]\n{att.extracted_text}"
-        out.append({"role": "user", "content": text_body})
+            elif att.content_base64 and att.mime_type.startswith("image/"):
+                image_blocks.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": att.mime_type,
+                            "data": att.content_base64,
+                        },
+                    }
+                )
+        if image_blocks:
+            user_blocks: list[dict[str, Any]] = [{"type": "text", "text": text_body}, *image_blocks]
+            _append_anthropic_user_blocks(out, user_blocks)
+        else:
+            _append_anthropic_user_blocks(out, [{"type": "text", "text": text_body}])
 
     return ("\n\n".join(system_parts) if system_parts else None), out
 

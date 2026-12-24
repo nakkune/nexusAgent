@@ -7,12 +7,49 @@ deny_argument_patterns:
     reason: "상위 경로 탐색(..) 패턴은 차단됩니다."
   - pattern: "(^|[\\\\/])\\.git([\\\\/]|$)"
     reason: ".git 디렉토리 직접 접근은 차단됩니다."
+  - pattern: "\\brm\\s+-[a-z]*r[a-z]*f?\\s+(/|\\\\|[a-z]:\\\\?\\s*$|\\*)"
+    reason: "위험한 재귀 삭제 명령은 차단됩니다."
+  - pattern: "\\bdel\\s+/[fsq].*\\s+([a-z]:\\\\|\\*)"
+    reason: "위험한 일괄 삭제 명령은 차단됩니다."
+  - pattern: "\\b(shutdown|reboot|mkfs|format\\s+[a-z]:)\\b"
+    reason: "시스템 파괴/전원 제어 명령은 차단됩니다."
+  - pattern: "(curl|wget)\\b.*\\|\\s*(sh|bash|zsh|pwsh|powershell)"
+    reason: "원격 스크립트 파이프 실행은 차단됩니다."
+
+safe_command_prefixes:
+  - "pytest"
+  - "python -m pytest"
+  - "python -m unittest"
+  - "python -m ruff"
+  - "python -m mypy"
+  - "python -m py_compile"
+  - "ruff check"
+  - "git status"
+  - "git diff"
+  - "git log"
+  - "git branch"
+  - "npm test"
+  - "ls"
+  - "dir"
+  - "pwd"
+  - "echo"
+  - "python --version"
 
 read_only_tool_hints:
   - list_
   - read_
   - get_
   - search_
+  - glob_
+  - grep_
+  - repo_map
+  - capture_
+  - git_status
+  - git_diff
+  - git_log
+  - git_branch_list
+  - run_tests
+  - run_linter
   - current_time
   - format_json
   - compute_hash

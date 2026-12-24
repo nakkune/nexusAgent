@@ -13,7 +13,47 @@
       "is_enabled": true,
       "default_policy": "AUTO_ALLOW",
       "tool_policies": {
-        "write_file": "REQUIRE_APPROVAL"
+        "write_file": "REQUIRE_APPROVAL",
+        "edit_file": "REQUIRE_APPROVAL",
+        "apply_patch": "REQUIRE_APPROVAL",
+        "delete_file": "REQUIRE_APPROVAL",
+        "move_file": "REQUIRE_APPROVAL"
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "code_exec",
+      "display_name": "Code Execution Sandbox",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/code_exec.py"],
+      "env": {
+        "WORKSPACE_ROOT": "./workspace"
+      },
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "REQUIRE_APPROVAL",
+      "tool_policies": {
+        "run_tests": "AUTO_ALLOW",
+        "run_linter": "AUTO_ALLOW"
+      },
+      "timeout_seconds": 120
+    },
+    {
+      "id": "git_tools",
+      "display_name": "Git Workflow Tools",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["mcp_servers/git_tools.py"],
+      "env": {
+        "WORKSPACE_ROOT": "./workspace"
+      },
+      "is_builtin": true,
+      "is_enabled": true,
+      "default_policy": "AUTO_ALLOW",
+      "tool_policies": {
+        "git_create_branch": "REQUIRE_APPROVAL",
+        "git_stage_and_commit": "REQUIRE_APPROVAL"
       },
       "timeout_seconds": 30
     },

@@ -7,8 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from nexus_agent.api.codex import serialize_plan, serialize_snapshot
 from nexus_agent.api.deps import get_db_session, require_auth
-from nexus_agent.db.models import ConversationORM, MessageORM, ToolExecutionORM
+from nexus_agent.db.models import ConversationORM, FileSnapshotORM, MessageORM, TaskPlanORM, ToolExecutionORM
 from nexus_agent.db.repositories import list_conversations as repo_list_conversations
 from nexus_agent.domain.schemas import ConversationCreate, ConversationUpdate
 
@@ -23,6 +24,8 @@ def _serialize_conversation(c: ConversationORM) -> dict[str, Any]:
         "provider_id": c.provider_id,
         "model_name": c.model_name,
         "model_params": c.model_params or {},
+        "approval_mode": getattr(c, "approval_mode", None) or "suggest",
+        "workspace_path": getattr(c, "workspace_path", None),
         "is_pinned": c.is_pinned,
         "is_archived": c.is_archived,
         "created_at": c.created_at.isoformat() if c.created_at else None,
@@ -51,6 +54,8 @@ async def create_conversation(
         provider_id=body.provider_id,
         model_name=body.model_name,
         model_params=body.model_params.model_dump(),
+        approval_mode=body.approval_mode.value,
+        workspace_path=body.workspace_path,
     )
     session.add(conv)
     await session.commit()
@@ -79,6 +84,14 @@ async def get_conversation(
             select(ToolExecutionORM)
             .where(ToolExecutionORM.conversation_id == conversation_id)
             .order_by(ToolExecutionORM.created_at.asc())
+        )
+    ).scalars().all()
+    plan = await session.get(TaskPlanORM, conversation_id)
+    snapshots = (
+        await session.execute(
+            select(FileSnapshotORM)
+            .where(FileSnapshotORM.conversation_id == conversation_id)
+            .order_by(FileSnapshotORM.created_at.asc())
         )
     ).scalars().all()
 
@@ -115,6 +128,8 @@ async def get_conversation(
             }
             for t in tools
         ],
+        "plan": serialize_plan(plan),
+        "file_snapshots": [serialize_snapshot(s) for s in snapshots],
     }
 
 
@@ -138,6 +153,10 @@ async def update_conversation(
         conv.model_name = body.model_name
     if body.model_params is not None:
         conv.model_params = body.model_params.model_dump()
+    if body.approval_mode is not None:
+        conv.approval_mode = body.approval_mode.value
+    if body.workspace_path is not None:
+        conv.workspace_path = body.workspace_path
     if body.is_pinned is not None:
         conv.is_pinned = body.is_pinned
     if body.is_archived is not None:

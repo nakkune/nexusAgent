@@ -16,12 +16,15 @@ from nexus_agent.db.models import (
     AgentPresetORM,
     ApprovalRequestORM,
     ConversationORM,
+    FileSnapshotORM,
     MessageORM,
+    TaskPlanORM,
     ToolExecutionORM,
     UsageLogORM,
 )
-from nexus_agent.domain.enums import MessageStatus, Role
+from nexus_agent.domain.enums import ApprovalMode, MessageStatus, Role
 from nexus_agent.domain.schemas import (
+    Attachment,
     ChatMessage,
     EditMessageRequest,
     ModelParams,
@@ -51,10 +54,29 @@ async def _load_history(session: AsyncSession, conversation_id: str, system_prom
             .order_by(MessageORM.created_at.asc())
         )
     ).scalars().all()
+
+    # 최근 이미지 포함 user 메시지 2개까지만 base64를 복원해 멀티턴 후속 질문을 지원하면서 토큰 폭주 방지
+    image_user_indices = [
+        idx
+        for idx, r in enumerate(rows)
+        if r.role == Role.USER.value
+        and any(isinstance(a, dict) and a.get("content_base64") and str(a.get("mime_type", "")).startswith("image/") for a in (r.attachments or []))
+    ]
+    keep_image_set = set(image_user_indices[-2:])
+
     history: list[ChatMessage] = []
     if system_prompt:
         history.append(ChatMessage(role=Role.SYSTEM, content=system_prompt))
-    for r in rows:
+    for idx, r in enumerate(rows):
+        restored_atts: list[Attachment] = []
+        if r.role == Role.USER.value and r.attachments:
+            for raw_att in r.attachments:
+                if not isinstance(raw_att, dict):
+                    continue
+                att = Attachment(**raw_att)
+                if idx not in keep_image_set and att.content_base64 and att.mime_type.startswith("image/"):
+                    att = att.model_copy(update={"content_base64": None})
+                restored_atts.append(att)
         history.append(
             ChatMessage(
                 role=Role(r.role),
@@ -62,6 +84,7 @@ async def _load_history(session: AsyncSession, conversation_id: str, system_prom
                 thinking_content=r.thinking_content,
                 tool_calls=[ToolCall(**tc) for tc in (r.tool_calls or [])],
                 tool_call_id=r.tool_call_id,
+                attachments=restored_atts,
             )
         )
     return history
@@ -76,6 +99,7 @@ async def _stream_turn_sse(
     attached_resources: list[Any],
     attachments: list[Any],
     save_user_message: bool = True,
+    approval_mode_override: ApprovalMode | None = None,
 ):
     trace_id = f"tr_{uuid.uuid4().hex[:10]}"
     async with container.session_factory() as session:
@@ -96,6 +120,16 @@ async def _stream_turn_sse(
             or (prov_orm.available_models[0] if prov_orm and prov_orm.available_models else "gpt-4.1-mini")
         )
         params = _merge_params(conv, preset, model_override)
+
+        # 자율성 모드 해석 (요청 오버라이드 > 대화 저장값 > suggest)
+        resolved_mode_str = (
+            approval_mode_override.value
+            if approval_mode_override is not None
+            else (getattr(conv, "approval_mode", None) or ApprovalMode.SUGGEST.value)
+        )
+        resolved_mode = ApprovalMode(resolved_mode_str)
+        if approval_mode_override is not None:
+            conv.approval_mode = resolved_mode.value
 
         # 첨부 리소스 읽기
         enriched_content = user_msg_content
@@ -122,19 +156,32 @@ async def _stream_turn_sse(
                 )
             )
             await session.commit()
+        elif approval_mode_override is not None:
+            await session.commit()
 
-        history = await _load_history(session, conversation_id, preset.system_prompt if preset else None)
+        # 프로젝트 컨텍스트 자동 주입 (codex_engineer 또는 AGENTS.md 존재 시)
+        system_prompt = preset.system_prompt if preset else ""
+        ws_root = container.settings.resolved_workspace_root()
+        should_inject_ctx = (conv.preset_id == "codex_engineer") or (ws_root / "AGENTS.md").is_file()
+        if should_inject_ctx and container.workspace_context_builder is not None:
+            ctx_info = container.workspace_context_builder.build_context(ws_root)
+            block = ctx_info.get("system_prompt_block") or ""
+            if block:
+                system_prompt = f"{system_prompt}\n\n{block}".strip() if system_prompt else block
+
+        history = await _load_history(session, conversation_id, system_prompt or None)
         if attachments:
-            # 방금 저장된 마지막 user 메시지에도 첨부파일 반영
             for hm in reversed(history):
                 if hm.role == Role.USER:
-                    hm.attachments = attachments
+                    if not hm.attachments:
+                        hm.attachments = attachments
                     break
 
         allowed_servers = enabled_mcp_servers if enabled_mcp_servers is not None else (
             preset.allowed_mcp_servers if preset else None
         )
         is_local = bool(prov_orm.is_local) if prov_orm else False
+        max_iter_override = max(container.settings.max_iterations, 25) if conv.preset_id == "codex_engineer" else None
 
     assistant_msg_id = f"msg_{uuid.uuid4().hex[:12]}"
     event_out_q: asyncio.Queue[dict[str, str] | None] = asyncio.Queue()
@@ -169,6 +216,29 @@ async def _stream_turn_sse(
                     row.resolved_at = payload["resolved_at"]
             await s.commit()
 
+    async def _on_plan_update(payload: dict[str, Any]) -> None:
+        async with container.session_factory() as s:
+            existing = await s.get(TaskPlanORM, conversation_id)
+            if existing is None:
+                s.add(
+                    TaskPlanORM(
+                        conversation_id=conversation_id,
+                        goal=payload.get("goal", ""),
+                        steps=payload.get("steps", []),
+                        updated_at=datetime.now(timezone.utc),
+                    )
+                )
+            else:
+                existing.goal = payload.get("goal", "")
+                existing.steps = payload.get("steps", [])
+                existing.updated_at = datetime.now(timezone.utc)
+            await s.commit()
+
+    async def _on_file_diff(record: dict[str, Any]) -> None:
+        async with container.session_factory() as s:
+            s.add(FileSnapshotORM(**record))
+            await s.commit()
+
     partial_text: list[str] = []
     partial_thinking: list[str] = []
 
@@ -201,9 +271,13 @@ async def _stream_turn_sse(
                 allowed_servers=allowed_servers,
                 message_id=assistant_msg_id,
                 trace_id=trace_id,
+                approval_mode=resolved_mode,
+                max_iterations_override=max_iter_override,
                 on_tool_record=_on_tool_record,
                 on_approval_record=_on_approval_record,
                 on_message_generated=_on_message_generated,
+                on_plan_update=_on_plan_update,
+                on_file_diff=_on_file_diff,
             ):
                 if ev.event == "text_delta":
                     partial_text.append(ev.data.get("delta", ""))
@@ -294,6 +368,7 @@ async def send_message(
         attached_resources=body.attached_resources,
         attachments=body.attachments,
         save_user_message=True,
+        approval_mode_override=body.approval_mode,
     )
 
 
@@ -381,4 +456,5 @@ async def edit_message_and_branch(
         attached_resources=[],
         attachments=[],
         save_user_message=False,
+        approval_mode_override=body.approval_mode,
     )

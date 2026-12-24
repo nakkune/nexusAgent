@@ -6,7 +6,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from nexus_agent.domain.enums import (
+    ApprovalMode,
     ApprovalStatus,
+    PlanStepStatus,
     PolicyAction,
     ProviderType,
     Role,
@@ -99,6 +101,10 @@ class AgentEvent(BaseModel):
         "approval_required",
         "approval_resolved",
         "tool_call_result",
+        "plan_update",
+        "file_diff",
+        "subagent_start",
+        "subagent_result",
         "usage",
         "error",
         "done",
@@ -107,12 +113,49 @@ class AgentEvent(BaseModel):
     timestamp: datetime = Field(default_factory=utc_now)
 
 
+class PlanStep(BaseModel):
+    id: str
+    title: str
+    status: PlanStepStatus = PlanStepStatus.PENDING
+
+
+class TaskPlanSchema(BaseModel):
+    conversation_id: str
+    goal: str = ""
+    steps: list[PlanStep] = Field(default_factory=list)
+    updated_at: datetime | None = None
+
+
+class FileSnapshotSchema(BaseModel):
+    id: str
+    conversation_id: str
+    tool_execution_id: str | None = None
+    rel_path: str
+    operation: str
+    existed_before: bool = False
+    unified_diff: str = ""
+    additions: int = 0
+    deletions: int = 0
+    is_rolled_back: bool = False
+    created_at: datetime | None = None
+
+
+class RollbackResponse(BaseModel):
+    snapshot_id: str
+    rel_path: str
+    restored: bool
+    action: str
+    is_rolled_back: bool = True
+
+
 class ConversationCreate(BaseModel):
     title: str | None = None
     preset_id: str | None = "general_assistant"
     provider_id: str | None = None
     model_name: str | None = None
     model_params: ModelParams = Field(default_factory=ModelParams)
+    approval_mode: ApprovalMode = ApprovalMode.SUGGEST
+    workspace_path: str | None = None
 
 
 class ConversationUpdate(BaseModel):
@@ -121,6 +164,8 @@ class ConversationUpdate(BaseModel):
     provider_id: str | None = None
     model_name: str | None = None
     model_params: ModelParams | None = None
+    approval_mode: ApprovalMode | None = None
+    workspace_path: str | None = None
     is_pinned: bool | None = None
     is_archived: bool | None = None
 
@@ -144,6 +189,7 @@ class SendMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     model_override: ModelOverride | None = None
     enabled_mcp_servers: list[str] | None = None
+    approval_mode: ApprovalMode | None = None
     attached_resources: list[ResourceRef] = Field(default_factory=list)
     attachments: list[Attachment] = Field(default_factory=list)
 
@@ -152,6 +198,7 @@ class EditMessageRequest(BaseModel):
     content: str = Field(..., min_length=1)
     model_override: ModelOverride | None = None
     enabled_mcp_servers: list[str] | None = None
+    approval_mode: ApprovalMode | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):

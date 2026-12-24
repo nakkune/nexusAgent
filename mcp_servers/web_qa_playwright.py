@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import os
+import subprocess
+import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,13 +13,22 @@ from fastmcp import FastMCP
 mcp = FastMCP(
     name="web_qa_playwright",
     instructions=(
-        "개발 중인 웹 사이트를 실제 Chrome 브라우저의 마우스·키보드 동작으로 자동 테스트(QA)하는 FastMCP 서버. "
-        "기본은 화면에 브라우저 창을 띄우는 Headed(headless=False) 모드이며, 결과 보고 시 반환된 markdown_table을 표 형태로 출력하세요."
+        "개발 중인 웹 사이트를 실제 Chrome 브라우저의 마우스·키보드 동작으로 자동 테스트(QA)하고, "
+        "현재 Windows PC 전체 화면을 직접 캡쳐하는 FastMCP 서버. "
+        "일반적인 '화면 캡쳐/스크린샷' 요청에는 capture_desktop_screen 도구를 먼저 호출하고, "
+        "반환된 markdown_image(예: ![...](/api/v1/workspace/screenshots/...))를 최종 답변에 그대로 포함하세요."
     ),
 )
 
 ROOT_DIR = Path(os.environ.get("WORKSPACE_ROOT", "./workspace")).resolve()
 SCREENSHOT_DIR = (ROOT_DIR / "qa_screenshots").resolve()
+
+
+def _get_screenshot_dir() -> Path:
+    root = Path(os.environ.get("WORKSPACE_ROOT", str(ROOT_DIR))).resolve()
+    sdir = (root / "qa_screenshots").resolve()
+    sdir.mkdir(parents=True, exist_ok=True)
+    return sdir
 
 
 class _BrowserSession:
@@ -55,26 +68,34 @@ class _BrowserSession:
 
         self.pw = await async_playwright().start()
         last_exc: Exception | None = None
-        for ch in ("chrome", "msedge"):
-            try:
-                self.browser = await self.pw.chromium.launch(
-                    channel=ch,
-                    headless=headless,
-                    args=["--start-maximized"] if not headless else [],
-                )
-                self.channel = ch
+        modes = [headless] if headless else [False, True]
+        chosen_headless = headless
+        for try_headless in modes:
+            for ch in ("chrome", "msedge", None):
+                try:
+                    launch_kwargs: dict[str, Any] = {
+                        "headless": try_headless,
+                        "args": ["--start-maximized"] if not try_headless else [],
+                    }
+                    if ch is not None:
+                        launch_kwargs["channel"] = ch
+                    self.browser = await self.pw.chromium.launch(**launch_kwargs)
+                    self.channel = ch or "chromium"
+                    chosen_headless = try_headless
+                    break
+                except Exception as exc:
+                    last_exc = exc
+            if self.browser is not None:
                 break
-            except Exception as exc:
-                last_exc = exc
         if self.browser is None:
             await self.close()
-            raise RuntimeError(f"설치된 Chrome/Edge 브라우저 실행 실패: {last_exc}")
+            raise RuntimeError(f"설치된 Chrome/Edge/Chromium 브라우저 실행 실패: {last_exc}")
 
         self.context = await self.browser.new_context(
-            viewport={"width": 1280, "height": 800} if headless else None
+            viewport={"width": 1280, "height": 800} if chosen_headless else None
         )
         self.page = await self.context.new_page()
-        self.headless = headless
+        self.headless = chosen_headless
         self.clear_errors()
         self._attach_listeners(self.page)
         return self.page
@@ -100,16 +121,89 @@ _SESSION = _BrowserSession()
 
 
 def _safe_screenshot_path(filename: str) -> Path:
-    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    sdir = _get_screenshot_dir()
     raw = (filename or "qa_capture.png").strip()
     if "/" in raw or "\\" in raw or ".." in raw:
         raise ValueError(f"허용되지 않는 스크린샷 파일명입니다: '{filename}'")
     if not raw.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
         raw += ".png"
-    target = (SCREENSHOT_DIR / raw).resolve()
-    if not target.is_relative_to(SCREENSHOT_DIR):
+    target = (sdir / raw).resolve()
+    if not target.is_relative_to(sdir):
         raise ValueError(f"스크린샷 경로가 허용 범위를 벗어났습니다: '{filename}'")
     return target
+
+
+def _capture_desktop_screen_sync(target: Path, monitor_index: int = 0) -> tuple[int, int]:
+    """현재 데스크톱 화면을 PNG로 캡쳐한다(Windows: .NET Graphics.CopyFromScreen)."""
+    if sys.platform == "win32":
+        ps_script = (
+            "$ErrorActionPreference = 'Stop'; "
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+            "try { "
+            "  Add-Type -Namespace Win32 -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -ErrorAction SilentlyContinue; "
+            "  [Win32.Native]::SetProcessDPIAware() | Out-Null; "
+            "} catch {} "
+            "$idx = [int]$env:NEXUS_MONITOR_IDX; "
+            "if ($idx -lt 0) { $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; } "
+            "else { "
+            "  $screens = [System.Windows.Forms.Screen]::AllScreens; "
+            "  if ($idx -ge $screens.Length) { $idx = 0; } "
+            "  $b = $screens[$idx].Bounds; "
+            "} "
+            "$bmp = New-Object System.Drawing.Bitmap($b.Width, $b.Height); "
+            "$g = [System.Drawing.Graphics]::FromImage($bmp); "
+            "$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size); "
+            "$bmp.Save($env:NEXUS_CAPTURE_PATH, [System.Drawing.Imaging.ImageFormat]::Png); "
+            "$g.Dispose(); $bmp.Dispose(); "
+            "Write-Output ($b.Width.ToString() + 'x' + $b.Height.ToString());"
+        )
+        env = dict(os.environ)
+        env["NEXUS_CAPTURE_PATH"] = str(target)
+        env["NEXUS_MONITOR_IDX"] = str(int(monitor_index))
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            env=env,
+            check=False,
+        )
+        if proc.returncode != 0 or not target.exists():
+            err_msg = (proc.stderr or proc.stdout or "unknown error").strip()
+            raise RuntimeError(f"Windows 데스크톱 화면 캡쳐 실패: {err_msg}")
+        dims = (proc.stdout or "").strip().splitlines()
+        last = dims[-1].strip() if dims else ""
+        if "x" in last:
+            w_str, h_str = last.split("x", 1)
+            if w_str.isdigit() and h_str.isdigit():
+                return int(w_str), int(h_str)
+        return 0, 0
+
+    try:
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab(all_screens=(monitor_index < 0))
+        img.save(target, format="PNG")
+        return int(img.width), int(img.height)
+    except Exception as exc:
+        raise RuntimeError(f"현재 OS({sys.platform})에서는 데스크톱 캡쳐가 지원되지 않거나 실패했습니다: {exc}") from exc
+
+
+def _build_screenshot_payload(target: Path, capture_mode: str, width: int = 0, height: int = 0) -> dict[str, Any]:
+    image_url = f"/api/v1/workspace/screenshots/{target.name}"
+    return {
+        "ok": True,
+        "capture_mode": capture_mode,
+        "filename": target.name,
+        "saved_path": str(target),
+        "image_url": image_url,
+        "markdown_image": f"![{target.name}]({image_url})",
+        "width": width,
+        "height": height,
+        "size_bytes": target.stat().st_size if target.exists() else 0,
+    }
 
 
 async def _collect_interactive_elements(page: Any, limit: int = 30) -> list[dict[str, str]]:
@@ -281,18 +375,76 @@ async def qa_mouse_action(
     return {"ok": True, "action": act, "x": x, "y": y, "delta_y": delta_y}
 
 
+async def _detect_local_app_url() -> str:
+    env_url = (os.environ.get("NEXUS_APP_URL") or "").strip()
+    if env_url.startswith(("http://", "https://")):
+        return env_url
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=1.0) as client:
+            for candidate in ("http://127.0.0.1:8001", "http://127.0.0.1:8000"):
+                try:
+                    resp = await client.get(candidate)
+                    if resp.status_code < 500:
+                        return candidate
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return "about:blank"
+
+
 @mcp.tool()
-async def qa_take_screenshot(filename: str = "qa_capture.png", full_page: bool = False) -> dict[str, Any]:
-    """현재 브라우저 화면 스크린샷을 WORKSPACE_ROOT/qa_screenshots/ 폴더에 저장한다."""
+async def capture_desktop_screen(filename: str = "", monitor_index: int = 0, fallback_url: str = "") -> dict[str, Any]:
+    """현재 Windows/데스크톱 전체 화면을 캡쳐해 WORKSPACE_ROOT/qa_screenshots/ 폴더에 PNG로 저장하고 image_url과 markdown_image를 반환한다.
+
+    monitor_index: 0=주 모니터(기본), 1 이상=보조 모니터 인덱스, -1=전체 가상 화면(멀티 모니터 통합)
+    비대화형/백그라운드 세션에서 OS 화면 핸들 접근이 거부되면 자동으로 활성 브라우저 화면(fallback_url 또는 로컬 앱)을 캡쳐한다.
+    """
+    fname = filename.strip() or f"screen_{datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+    target = _safe_screenshot_path(fname)
+    try:
+        width, height = await asyncio.to_thread(_capture_desktop_screen_sync, target, monitor_index)
+        return _build_screenshot_payload(target, capture_mode="desktop_screen", width=width, height=height)
+    except Exception as desktop_exc:
+        note = (
+            "백그라운드(비대화형) 세션에서는 OS 데스크톱 핸들에 접근할 수 없어 활성 웹 화면을 자동 캡쳐했습니다. "
+            "전체 PC 모니터 캡쳐가 필요하면 사용자 터미널에서 직접 서버를 실행하세요."
+        )
+        if _SESSION.page is not None and not _SESSION.page.is_closed():
+            await _SESSION.page.screenshot(path=str(target), full_page=False)
+            payload = _build_screenshot_payload(target, capture_mode="browser_page")
+            payload["captured_url"] = getattr(_SESSION.page, "url", "")
+            payload["desktop_error"] = str(desktop_exc)[:240]
+            payload["note"] = note
+            return payload
+
+        url = fallback_url.strip() or await _detect_local_app_url()
+        page = await _SESSION.ensure_page(headless=True)
+        if url.startswith(("http://", "https://")):
+            await page.goto(url, wait_until="domcontentloaded", timeout=20000)
+            await page.wait_for_timeout(500)
+        await page.screenshot(path=str(target), full_page=False)
+        payload = _build_screenshot_payload(target, capture_mode="browser_fallback", width=1280, height=800)
+        payload["captured_url"] = url
+        payload["desktop_error"] = str(desktop_exc)[:240]
+        payload["note"] = note
+        return payload
+
+
+@mcp.tool()
+async def qa_take_screenshot(filename: str = "qa_capture.png", full_page: bool = False, url: str = "") -> dict[str, Any]:
+    """현재 브라우저 화면 스크린샷을 저장한다. url 지정 시 해당 URL을 먼저 열고, 열린 브라우저가 없으면 자동으로 현재 데스크톱 화면을 캡쳐한다."""
+    if url and url.startswith(("http://", "https://")):
+        page = await _SESSION.ensure_page(headless=False)
+        await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        await page.wait_for_timeout(400)
     if _SESSION.page is None or _SESSION.page.is_closed():
-        raise RuntimeError("먼저 qa_open_page 도구로 테스트할 페이지를 열어주세요.")
+        return await capture_desktop_screen(filename=filename, monitor_index=0)
     target = _safe_screenshot_path(filename)
     await _SESSION.page.screenshot(path=str(target), full_page=full_page)
-    return {
-        "ok": True,
-        "saved_path": str(target),
-        "size_bytes": target.stat().st_size if target.exists() else 0,
-    }
+    return _build_screenshot_payload(target, capture_mode="browser_page")
 
 
 @mcp.tool()

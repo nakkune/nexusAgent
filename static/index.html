@@ -16,9 +16,15 @@
         <select id="presetSelect" title="Agent Preset"></select>
         <select id="providerSelect" title="LLM Provider"></select>
         <select id="modelSelect" title="Model"></select>
+        <select id="approvalModeSelect" title="Codex 자율성 모드">
+          <option value="suggest">🛡 Suggest (승인)</option>
+          <option value="auto_edit">⚡ Auto-Edit</option>
+          <option value="full_auto">🚀 Full-Auto</option>
+        </select>
       </div>
       <div class="topbar-right">
         <span id="costBadge" class="badge">$0.0000</span>
+        <button id="openWorkspaceBtn">📁 Workspace</button>
         <button id="openProvidersBtn">LLM / 로컬 탐지</button>
         <button id="openMetricsBtn">사용량</button>
         <button id="themeToggleBtn">☀ / 🌙</button>
@@ -45,6 +51,11 @@
           </div>
         </div>
 
+        <details id="planPanel" class="plan-panel" style="display:none;" open>
+          <summary id="planPanelSummary">📋 Task Plan</summary>
+          <div id="planStepsList" class="plan-steps-list"></div>
+        </details>
+
         <div id="messagesArea" class="messages-area"></div>
 
         <div class="composer-wrap">
@@ -52,14 +63,20 @@
             <div class="composer-toolbar">
               <button id="attachResourceBtn" class="small">@ Resource</button>
               <button id="insertPromptBtn" class="small">/ Prompt</button>
+              <button id="captureScreenBtn" class="small">📸 화면 캡쳐</button>
               <label class="small" style="cursor:pointer;">
                 📎 파일 첨부
                 <input id="fileInput" type="file" hidden multiple />
               </label>
+              <label class="small" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;" title="입력창이 비어 있을 때 이미지를 붙여넣으면 즉시 설명을 요청합니다">
+                <input id="autoExplainPasteChk" type="checkbox" checked />
+                붙여넣기 자동 설명
+              </label>
               <span id="attachedChips" class="badge" style="display:none;"></span>
             </div>
+            <div id="attachmentPreviewBar" class="attachment-preview-bar" style="display:none;"></div>
             <div class="composer-row">
-              <textarea id="chatInput" class="chat-input" placeholder="메시지를 입력하세요... (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
+              <textarea id="chatInput" class="chat-input" placeholder="메시지를 입력하거나 캡쳐 화면을 붙여넣기(Ctrl+V)하세요... (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
               <button id="sendBtn" class="primary">전송</button>
               <button id="stopBtn" class="danger" style="display:none;">중단 ■</button>
             </div>
@@ -68,6 +85,16 @@
       </main>
 
       <aside class="inspector">
+        <div id="changesCard" class="section-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div class="section-title">Changed Files & Diffs</div>
+            <span id="changesCountBadge" class="badge">0</span>
+          </div>
+          <div id="changesList" class="changes-list">
+            <div style="color:var(--text-secondary);font-size:12px;">아직 변경된 파일이 없습니다.</div>
+          </div>
+        </div>
+
         <div class="section-card">
           <div class="section-title">Model Parameters</div>
           <label>Temperature: <span id="tempVal">0.7</span>

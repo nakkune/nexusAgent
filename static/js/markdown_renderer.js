@@ -9,6 +9,10 @@ function escapeHtml(str) {
 
 function formatInline(escapedLine) {
   let out = escapedLine;
+  out = out.replace(
+    /!\[([^\]]*)\]\((\/api\/v1\/workspace\/screenshots\/[A-Za-z0-9._-]+)\)/g,
+    '<div class="chat-img-wrap"><a href="$2" target="_blank" rel="noopener noreferrer"><img src="$2" alt="$1" class="chat-screenshot-img" loading="lazy" /></a></div>'
+  );
   out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>");

@@ -46,6 +46,11 @@ async def seed_initial_data(session: AsyncSession, settings: Settings, vault: Se
                         allowed_mcp_servers=data.get("allowed_mcp_servers"),
                     )
                 )
+            elif preset_id == "codex_engineer":
+                cur_allowed = list(existing.allowed_mcp_servers or [])
+                if "web_qa_playwright" not in cur_allowed:
+                    cur_allowed.append("web_qa_playwright")
+                    existing.allowed_mcp_servers = cur_allowed
 
     # 2. MCP Servers 시딩
     mcp_file = settings.resolved_configs_dir() / "mcp_servers.json"

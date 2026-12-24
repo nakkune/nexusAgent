@@ -485,3 +485,198 @@ pre {
   .workspace-grid { grid-template-columns: 1fr; }
   .sidebar { display: none; }
 }
+
+/* Codex v2.0 UI Components */
+.plan-panel {
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-card);
+  padding: 8px 16px;
+  font-size: 13px;
+}
+
+.plan-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.plan-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.plan-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+}
+
+.step-status-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+
+.step-status-pending { background: rgba(148, 163, 184, 0.2); color: #94a3b8; }
+.step-status-in_progress { background: rgba(59, 130, 246, 0.25); color: #60a5fa; }
+.step-status-completed { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
+.step-status-failed { background: rgba(239, 68, 68, 0.22); color: #f87171; }
+.step-status-skipped { background: rgba(234, 179, 8, 0.2); color: #facc15; }
+
+.changes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.change-item {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-root);
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.change-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.change-path {
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.diff-stat-add { color: #4ade80; font-family: var(--font-mono); font-size: 11px; }
+.diff-stat-del { color: #f87171; font-family: var(--font-mono); font-size: 11px; }
+
+.diff-viewer,
+.approval-diff-preview {
+  margin-top: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: #0d1117;
+  color: #e6edf3;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 240px;
+  padding: 6px 0;
+}
+
+.diff-line {
+  display: block;
+  padding: 0 8px;
+  white-space: pre;
+}
+
+.diff-add { background: rgba(46, 160, 67, 0.22); color: #aff5b4; }
+.diff-del { background: rgba(248, 81, 73, 0.22); color: #ffdcd7; }
+.diff-hunk { background: rgba(56, 139, 253, 0.2); color: #a5d6ff; }
+.diff-meta { color: #8b949e; }
+
+.approval-cmd-preview {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #0d1117;
+  color: #f8e3a1;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.subagent-card {
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  border-radius: 8px;
+  background: rgba(139, 92, 246, 0.08);
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.chat-img-wrap {
+  margin-top: 8px;
+}
+
+.chat-screenshot-img {
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  display: block;
+  object-fit: contain;
+  background: #0d1117;
+}
+
+.attachment-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-card);
+}
+
+.att-preview-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-panel);
+  font-size: 12px;
+}
+
+.att-preview-thumb {
+  width: 44px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+}
+
+.att-remove-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.att-remove-btn:hover {
+  color: #f87171;
+}
+
+.tool-img-actions {
+  margin-top: 6px;
+  display: flex;
+  gap: 6px;
+}
+
+.composer-inner.drag-over {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+}

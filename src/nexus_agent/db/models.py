@@ -82,6 +82,8 @@ class ConversationORM(Base):
     )
     model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     model_params: Mapped[dict] = mapped_column(JSON, default=dict)
+    approval_mode: Mapped[str] = mapped_column(String(30), default="suggest")
+    workspace_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
@@ -92,6 +94,12 @@ class ConversationORM(Base):
     )
     tool_executions: Mapped[list[ToolExecutionORM]] = relationship(
         back_populates="conversation", cascade="all, delete-orphan"
+    )
+    task_plan: Mapped[TaskPlanORM | None] = relationship(
+        back_populates="conversation", cascade="all, delete-orphan", uselist=False
+    )
+    file_snapshots: Mapped[list[FileSnapshotORM]] = relationship(
+        back_populates="conversation", cascade="all, delete-orphan", order_by="FileSnapshotORM.created_at"
     )
 
 
@@ -178,3 +186,39 @@ class UsageLogORM(Base):
     estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     latency_ms: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class TaskPlanORM(Base):
+    __tablename__ = "task_plans"
+
+    conversation_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    goal: Mapped[str] = mapped_column(Text, default="")
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    conversation: Mapped[ConversationORM] = relationship(back_populates="task_plan")
+
+
+class FileSnapshotORM(Base):
+    __tablename__ = "file_snapshots"
+    __table_args__ = (Index("idx_file_snap_conv", "conversation_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(100), primary_key=True, default=new_uuid)
+    conversation_id: Mapped[str] = mapped_column(
+        String(100), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_execution_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    rel_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    operation: Mapped[str] = mapped_column(String(30), nullable=False)
+    existed_before: Mapped[bool] = mapped_column(Boolean, default=False)
+    before_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    after_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unified_diff: Mapped[str] = mapped_column(Text, default="")
+    additions: Mapped[int] = mapped_column(Integer, default=0)
+    deletions: Mapped[int] = mapped_column(Integer, default=0)
+    is_rolled_back: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    conversation: Mapped[ConversationORM] = relationship(back_populates="file_snapshots")

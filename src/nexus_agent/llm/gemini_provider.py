@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -11,6 +12,52 @@ from nexus_agent.core.exceptions import ProviderCallError
 from nexus_agent.domain.enums import Role
 from nexus_agent.domain.interfaces import BaseLLMProvider, LLMStreamChunk
 from nexus_agent.domain.schemas import ChatMessage, ModelParams, ToolCall
+
+
+def _to_gemini_contents(messages: list[ChatMessage]) -> tuple[str | None, list[types.Content]]:
+    system_parts: list[str] = []
+    contents: list[types.Content] = []
+
+    for msg in messages:
+        if msg.role == Role.SYSTEM:
+            if msg.content:
+                system_parts.append(msg.content)
+        elif msg.role == Role.USER:
+            text_body = msg.content or ""
+            image_parts: list[types.Part] = []
+            for att in msg.attachments:
+                if att.extracted_text:
+                    text_body += f"\n\n[Attached File: {att.filename}]\n{att.extracted_text}"
+                elif att.content_base64 and att.mime_type.startswith("image/"):
+                    image_parts.append(
+                        types.Part.from_bytes(
+                            data=base64.b64decode(att.content_base64),
+                            mime_type=att.mime_type,
+                        )
+                    )
+            parts = [types.Part.from_text(text=text_body), *image_parts]
+            contents.append(types.Content(role="user", parts=parts))
+        elif msg.role == Role.ASSISTANT:
+            parts = []
+            if msg.content:
+                parts.append(types.Part.from_text(text=msg.content))
+            for tc in msg.tool_calls:
+                parts.append(types.Part.from_function_call(name=tc.name, args=tc.arguments))
+            contents.append(types.Content(role="model", parts=parts or [types.Part.from_text(text="")]))
+        elif msg.role == Role.TOOL:
+            contents.append(
+                types.Content(
+                    role="user",
+                    parts=[
+                        types.Part.from_function_response(
+                            name=msg.tool_call_id or "tool",
+                            response={"result": msg.content},
+                        )
+                    ],
+                )
+            )
+
+    return ("\n\n".join(system_parts) if system_parts else None), contents
 
 
 class GeminiProvider(BaseLLMProvider):
@@ -30,34 +77,7 @@ class GeminiProvider(BaseLLMProvider):
         params: ModelParams,
         tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[LLMStreamChunk]:
-        system_parts: list[str] = []
-        contents: list[types.Content] = []
-
-        for msg in messages:
-            if msg.role == Role.SYSTEM:
-                if msg.content:
-                    system_parts.append(msg.content)
-            elif msg.role == Role.USER:
-                contents.append(types.Content(role="user", parts=[types.Part.from_text(text=msg.content)]))
-            elif msg.role == Role.ASSISTANT:
-                parts: list[types.Part] = []
-                if msg.content:
-                    parts.append(types.Part.from_text(text=msg.content))
-                for tc in msg.tool_calls:
-                    parts.append(types.Part.from_function_call(name=tc.name, args=tc.arguments))
-                contents.append(types.Content(role="model", parts=parts or [types.Part.from_text(text="")]))
-            elif msg.role == Role.TOOL:
-                contents.append(
-                    types.Content(
-                        role="user",
-                        parts=[
-                            types.Part.from_function_response(
-                                name=msg.tool_call_id or "tool",
-                                response={"result": msg.content},
-                            )
-                        ],
-                    )
-                )
+        system_instruction, contents = _to_gemini_contents(messages)
 
         gemini_tools = None
         if tools:
@@ -77,7 +97,7 @@ class GeminiProvider(BaseLLMProvider):
             temperature=params.temperature,
             max_output_tokens=params.max_tokens,
             top_p=params.top_p,
-            system_instruction="\n\n".join(system_parts) if system_parts else None,
+            system_instruction=system_instruction,
             tools=gemini_tools,
         )
 

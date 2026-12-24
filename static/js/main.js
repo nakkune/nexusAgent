@@ -1,5 +1,5 @@
 import { apiRequest, streamSSE } from "/static/js/api_client.js";
-import { createLiveAssistantRow, renderConversationMessages, renderEmptyState } from "/static/js/chat_view.js";
+import { createLiveAssistantRow, renderConversationMessages, renderDiffHtml, renderEmptyState } from "/static/js/chat_view.js";
 import { renderMCPServers } from "/static/js/inspector.js";
 import { renderConversationList } from "/static/js/sidebar.js";
 
@@ -13,8 +13,85 @@ const state = {
   pendingAttachments: [],
   pendingResources: [],
   lastUsageByConv: {},
+  activePlan: null,
+  activeChanges: [],
   abortController: null,
 };
+
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function renderPlanPanel(plan) {
+  state.activePlan = plan || null;
+  const panel = el("planPanel");
+  const summary = el("planPanelSummary");
+  const list = el("planStepsList");
+  const steps = (plan && plan.steps) || [];
+  if (!steps.length) {
+    panel.style.display = "none";
+    list.innerHTML = "";
+    return;
+  }
+  const doneCount = steps.filter((s) => s.status === "completed").length;
+  summary.textContent = `📋 Task Plan: ${plan.goal || "진행 중"} (${doneCount}/${steps.length} 완료)`;
+  list.innerHTML = steps
+    .map(
+      (s) => `
+      <div class="plan-step">
+        <span class="step-status-badge step-status-${escapeHtml(s.status)}">${escapeHtml(s.status)}</span>
+        <span>${escapeHtml(s.title)}</span>
+      </div>`
+    )
+    .join("");
+  panel.style.display = "block";
+}
+
+function renderChangesPanel(changes) {
+  state.activeChanges = changes || [];
+  const badge = el("changesCountBadge");
+  const list = el("changesList");
+  badge.textContent = String(state.activeChanges.length);
+  if (!state.activeChanges.length) {
+    list.innerHTML = `<div style="color:var(--text-secondary);font-size:12px;">아직 변경된 파일이 없습니다.</div>`;
+    return;
+  }
+  list.innerHTML = state.activeChanges
+    .map(
+      (c) => `
+      <div class="change-item" data-snap-id="${escapeHtml(c.id || c.snapshot_id)}">
+        <div class="change-item-head">
+          <span class="change-path" title="${escapeHtml(c.rel_path)}">${escapeHtml(c.rel_path)}</span>
+          <span class="diff-stat-add">+${Number(c.additions || 0)}</span>
+          <span class="diff-stat-del">-${Number(c.deletions || 0)}</span>
+          ${
+            c.is_rolled_back
+              ? `<span class="badge">복원됨</span>`
+              : `<button class="small rollback-btn" data-snap-id="${escapeHtml(c.id || c.snapshot_id)}">Rollback</button>`
+          }
+        </div>
+        <details style="margin-top:4px;">
+          <summary style="cursor:pointer;color:var(--text-secondary);">${escapeHtml(c.operation || "edit")} diff 보기</summary>
+          ${renderDiffHtml(c.unified_diff || "")}
+        </details>
+      </div>`
+    )
+    .join("");
+
+  list.querySelectorAll(".rollback-btn").forEach((btn) => {
+    btn.onclick = async () => {
+      if (!state.activeConvId) return;
+      const snapId = btn.dataset.snapId;
+      if (!confirm("이 변경 사항을 수정 이전 상태로 복원할까요?")) return;
+      await apiRequest(`/conversations/${state.activeConvId}/changes/${snapId}/rollback`, { method: "POST" });
+      await loadActiveConversation();
+    };
+  });
+}
 
 const el = (id) => document.getElementById(id);
 
@@ -98,6 +175,8 @@ function syncModelDropdown() {
 async function loadActiveConversation() {
   if (!state.activeConvId) {
     el("activeConvTitle").textContent = "새 대화";
+    renderPlanPanel(null);
+    renderChangesPanel([]);
     renderEmptyState(el("messagesArea"), state.presets, (sample) => {
       el("chatInput").value = sample;
       sendMessage();
@@ -106,6 +185,11 @@ async function loadActiveConversation() {
   }
   const conv = await apiRequest(`/conversations/${state.activeConvId}`);
   el("activeConvTitle").textContent = conv.title;
+  if (el("approvalModeSelect")) {
+    el("approvalModeSelect").value = conv.approval_mode || "suggest";
+  }
+  renderPlanPanel(conv.plan || null);
+  renderChangesPanel(conv.file_snapshots || []);
   const hasMessages = renderConversationMessages(
     el("messagesArea"),
     conv,
@@ -131,6 +215,7 @@ async function createNewChat() {
       preset_id: el("presetSelect").value || "general_assistant",
       provider_id: el("providerSelect").value || null,
       model_name: el("modelSelect").value || null,
+      approval_mode: el("approvalModeSelect") ? el("approvalModeSelect").value : "suggest",
     }),
   });
   state.activeConvId = created.id;
@@ -162,6 +247,15 @@ async function runStream(path, payload, method = "POST") {
           live.updateToolResult(data);
         } else if (evName === "approval_required") {
           live.showApprovalCard(data);
+        } else if (evName === "plan_update") {
+          renderPlanPanel(data);
+        } else if (evName === "file_diff") {
+          live.addFileDiff(data);
+          renderChangesPanel([...state.activeChanges, { ...data, id: data.snapshot_id }]);
+        } else if (evName === "subagent_start") {
+          live.addSubagentStart(data);
+        } else if (evName === "subagent_result") {
+          live.updateSubagentResult(data);
         } else if (evName === "usage") {
           state.lastUsageByConv[state.activeConvId] = data;
           live.setUsage(data);
@@ -191,24 +285,235 @@ async function runStream(path, payload, method = "POST") {
   }
 }
 
+function renderAttachmentPreviews() {
+  const bar = el("attachmentPreviewBar");
+  const chip = el("attachedChips");
+  if (!bar) return;
+
+  const attCount = state.pendingAttachments.length;
+  const resCount = state.pendingResources.length;
+  if (attCount === 0 && resCount === 0) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    chip.style.display = "none";
+    return;
+  }
+
+  chip.style.display = "inline-block";
+  const parts = [];
+  if (attCount) parts.push(`첨부 ${attCount}개`);
+  if (resCount) parts.push(`리소스 ${resCount}개`);
+  chip.textContent = parts.join(" · ");
+
+  if (attCount === 0) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+
+  const hasImage = state.pendingAttachments.some((a) => a.content_base64 && String(a.mime_type || "").startsWith("image/"));
+  bar.innerHTML =
+    state.pendingAttachments
+      .map((att, idx) => {
+        const isImg = att.content_base64 && String(att.mime_type || "").startsWith("image/");
+        const thumb = isImg
+          ? `<img class="att-preview-thumb" src="data:${escapeHtml(att.mime_type)};base64,${att.content_base64}" alt="${escapeHtml(att.filename)}" />`
+          : `<span>📄</span>`;
+        return `<div class="att-preview-item">${thumb}<span>${escapeHtml(att.filename || "file")}</span><button class="att-remove-btn" data-att-idx="${idx}" title="제거">×</button></div>`;
+      })
+      .join("") +
+    (hasImage ? `<button id="quickExplainImgBtn" class="primary small">✨ 바로 설명 요청</button>` : "");
+  bar.style.display = "flex";
+
+  bar.querySelectorAll(".att-remove-btn").forEach((btn) => {
+    btn.onclick = () => {
+      state.pendingAttachments.splice(Number(btn.dataset.attIdx), 1);
+      renderAttachmentPreviews();
+    };
+  });
+  const quickBtn = el("quickExplainImgBtn");
+  if (quickBtn) {
+    quickBtn.onclick = () => {
+      if (!el("chatInput").value.trim()) {
+        el("chatInput").value = "이 캡쳐 화면이 어떤 이미지인지 주요 UI 요소와 내용을 자세히 설명해줘";
+      }
+      sendMessage();
+    };
+  }
+}
+
+async function captureScreenToAttachment() {
+  let captured = false;
+  if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { cursor: "always" },
+        audio: false,
+      });
+      const video = document.createElement("video");
+      video.srcObject = stream;
+      video.muted = true;
+      await new Promise((resolve, reject) => {
+        video.onloadedmetadata = () => resolve();
+        video.onerror = reject;
+      });
+      await video.play();
+      const maxW = 1600;
+      const scale = video.videoWidth > maxW ? maxW / video.videoWidth : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/png");
+      const b64 = dataUrl.split(",")[1];
+      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      state.pendingAttachments.push({
+        filename: `capture_${ts}.png`,
+        mime_type: "image/png",
+        content_base64: b64,
+      });
+      captured = true;
+    } catch (err) {
+      if (err && (err.name === "NotAllowedError" || err.name === "AbortError")) {
+        return;
+      }
+      console.warn("[NexusAgent] 브라우저 화면 공유 캡쳐 실패, 서버 캡쳐로 폴백:", err);
+    } finally {
+      if (stream) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+      }
+    }
+  }
+
+  if (!captured) {
+    el("sidebarStatus").textContent = "서버 화면 캡쳐 중...";
+    const res = await apiRequest("/workspace/screenshots/capture", {
+      method: "POST",
+      body: JSON.stringify({ fallback_url: window.location.origin }),
+    });
+    if (res && res.content_base64) {
+      state.pendingAttachments.push({
+        filename: res.filename || "screen_capture.png",
+        mime_type: res.mime_type || "image/png",
+        content_base64: res.content_base64,
+      });
+      captured = true;
+    }
+    el("sidebarStatus").textContent = "준비됨";
+  }
+
+  if (captured) {
+    renderAttachmentPreviews();
+    if (!el("chatInput").value.trim()) {
+      el("chatInput").value = "이 캡쳐 화면이 어떤 이미지인지 주요 요소와 내용을 상세히 설명해줘";
+    }
+    el("chatInput").focus();
+  }
+}
+
+async function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function imageBlobToAttachment(blob, filenamePrefix = "pasted") {
+  const rawName = blob.name || "";
+  const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const ext = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png";
+  const filename = rawName && rawName !== "image.png" ? rawName : `${filenamePrefix}_${ts}.${ext}`;
+  const maxW = 1600;
+
+  try {
+    if (typeof createImageBitmap === "function") {
+      const bmp = await createImageBitmap(blob);
+      if (bmp.width > maxW) {
+        const scale = maxW / bmp.width;
+        const canvas = document.createElement("canvas");
+        canvas.width = maxW;
+        canvas.height = Math.max(1, Math.round(bmp.height * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        bmp.close?.();
+        const b64 = canvas.toDataURL("image/png").split(",")[1];
+        return { filename: filename.replace(/\.\w+$/, ".png"), mime_type: "image/png", content_base64: b64 };
+      }
+      bmp.close?.();
+    }
+  } catch (err) {
+    console.warn("[NexusAgent] 이미지 리사이즈 건너뜀:", err);
+  }
+
+  const b64 = await blobToBase64(blob);
+  return { filename, mime_type: blob.type || "image/png", content_base64: b64 };
+}
+
+async function handleImageFiles(files, source = "paste") {
+  if (!files || !files.length) return;
+  for (const file of files) {
+    const att = await imageBlobToAttachment(file, source === "drop" ? "dropped" : "pasted");
+    state.pendingAttachments.push(att);
+  }
+  renderAttachmentPreviews();
+
+  const autoExplain = el("autoExplainPasteChk") ? el("autoExplainPasteChk").checked : true;
+  const isEmptyInput = !el("chatInput").value.trim();
+  if (source === "paste" && autoExplain && isEmptyInput && !state.abortController) {
+    el("chatInput").value = "붙여넣은 캡쳐 화면이 어떤 이미지인지 주요 UI 요소, 텍스트, 내용을 한국어로 상세히 설명해줘";
+    await sendMessage();
+    return;
+  }
+  if (isEmptyInput) {
+    el("chatInput").focus();
+  }
+}
+
 async function sendMessage() {
-  const text = el("chatInput").value.trim();
+  let text = el("chatInput").value.trim();
+  const hasImage = state.pendingAttachments.some((a) => a.content_base64 && String(a.mime_type || "").startsWith("image/"));
+  if (!text && hasImage) {
+    text = "이 캡쳐 화면이 어떤 이미지인지 주요 UI 요소, 텍스트, 내용을 한국어로 상세히 설명해줘";
+  }
   if (!text) return;
   if (!state.activeConvId) {
     await createNewChat();
   }
   el("chatInput").value = "";
 
+  const pendingAttsCopy = [...state.pendingAttachments];
   const userDiv = document.createElement("div");
   userDiv.className = "msg-row user";
   userDiv.innerHTML = `<div class="msg-meta"><span>👤 User</span></div><div class="msg-bubble"></div>`;
-  userDiv.querySelector(".msg-bubble").textContent = text;
+  const bubble = userDiv.querySelector(".msg-bubble");
+  bubble.textContent = text;
+  if (pendingAttsCopy.length) {
+    const attWrap = document.createElement("div");
+    attWrap.className = "chat-img-wrap";
+    for (const att of pendingAttsCopy) {
+      if (att.content_base64 && String(att.mime_type || "").startsWith("image/")) {
+        const img = document.createElement("img");
+        img.className = "chat-screenshot-img";
+        img.src = `data:${att.mime_type};base64,${att.content_base64}`;
+        img.alt = att.filename || "attached image";
+        attWrap.appendChild(img);
+      }
+    }
+    if (attWrap.children.length) bubble.appendChild(attWrap);
+  }
   const empty = el("messagesArea").querySelector(".empty-state");
   if (empty) el("messagesArea").innerHTML = "";
   el("messagesArea").appendChild(userDiv);
 
   const payload = {
     content: text,
+    approval_mode: el("approvalModeSelect") ? el("approvalModeSelect").value : "suggest",
     model_override: {
       provider_id: el("providerSelect").value || null,
       model_name: el("modelSelect").value || null,
@@ -216,11 +521,11 @@ async function sendMessage() {
       max_tokens: Number(el("maxTokensInput").value),
     },
     attached_resources: state.pendingResources,
-    attachments: state.pendingAttachments,
+    attachments: pendingAttsCopy,
   };
   state.pendingAttachments = [];
   state.pendingResources = [];
-  el("attachedChips").style.display = "none";
+  renderAttachmentPreviews();
 
   await runStream(`/conversations/${state.activeConvId}/messages`, payload);
 }
@@ -234,6 +539,29 @@ function bindEvents() {
   el("modalCloseBtn").onclick = closeModal;
   el("newChatBtn").onclick = createNewChat;
   el("providerSelect").onchange = syncModelDropdown;
+  el("approvalModeSelect").onchange = async () => {
+    if (state.activeConvId) {
+      await apiRequest(`/conversations/${state.activeConvId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ approval_mode: el("approvalModeSelect").value }),
+      });
+    }
+  };
+  el("openWorkspaceBtn").onclick = async () => {
+    const ctx = await apiRequest("/workspace/context");
+    openModal(
+      "Workspace Context (Codex)",
+      `
+      <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;">
+        <div><strong>WORKSPACE_ROOT:</strong> <code>${escapeHtml(ctx.workspace_root || "")}</code></div>
+        <div><strong>AGENTS.md:</strong> ${ctx.agents_md_path ? `<code>${escapeHtml(ctx.agents_md_path)}</code> 로드됨` : "없음 (프로젝트 루트에 AGENTS.md를 생성하면 자동 주입됩니다)"}</div>
+        ${ctx.agents_md_content ? `<details open><summary><strong>AGENTS.md 내용</strong></summary><pre style="max-height:180px;overflow:auto;">${escapeHtml(ctx.agents_md_content)}</pre></details>` : ""}
+        ${ctx.git_summary ? `<details open><summary><strong>Git Status</strong></summary><pre style="max-height:120px;overflow:auto;">${escapeHtml(ctx.git_summary)}</pre></details>` : ""}
+        <details open><summary><strong>Directory Overview</strong></summary><pre style="max-height:220px;overflow:auto;">${escapeHtml(ctx.tree_preview || "")}</pre></details>
+      </div>
+      `
+    );
+  };
   el("tempSlider").oninput = () => (el("tempVal").textContent = el("tempSlider").value);
   el("convSearchInput").oninput = () => refreshAll();
   el("sendBtn").onclick = sendMessage;
@@ -261,6 +589,71 @@ function bindEvents() {
       sendMessage();
     }
   });
+
+  el("chatInput").addEventListener("paste", async (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const imageFiles = [];
+    if (cd.items) {
+      for (const item of cd.items) {
+        if (item.kind === "file" && item.type && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+    }
+    if (!imageFiles.length && cd.files) {
+      for (const f of cd.files) {
+        if (f.type && f.type.startsWith("image/")) {
+          imageFiles.push(f);
+        }
+      }
+    }
+    if (!imageFiles.length) return;
+    const hasPlainText = Boolean(cd.getData("text/plain") && cd.getData("text/plain").trim());
+    if (!hasPlainText) {
+      e.preventDefault();
+    }
+    try {
+      await handleImageFiles(imageFiles, "paste");
+    } catch (err) {
+      alert(`이미지 붙여넣기 실패: ${err.message || err}`);
+    }
+  });
+
+  const composerInner = document.querySelector(".composer-inner");
+  if (composerInner) {
+    composerInner.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      composerInner.classList.add("drag-over");
+    });
+    composerInner.addEventListener("dragleave", (e) => {
+      if (!composerInner.contains(e.relatedTarget)) {
+        composerInner.classList.remove("drag-over");
+      }
+    });
+    composerInner.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      composerInner.classList.remove("drag-over");
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (!files.length) return;
+      const imgFiles = files.filter((f) => f.type && f.type.startsWith("image/"));
+      const otherFiles = files.filter((f) => !f.type || !f.type.startsWith("image/"));
+      for (const file of otherFiles) {
+        const txt = await file.text();
+        state.pendingAttachments.push({
+          filename: file.name,
+          mime_type: file.type || "text/plain",
+          extracted_text: txt.slice(0, 20000),
+        });
+      }
+      if (imgFiles.length) {
+        await handleImageFiles(imgFiles, "drop");
+      } else {
+        renderAttachmentPreviews();
+      }
+    });
+  }
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -274,6 +667,43 @@ function bindEvents() {
     const cur = document.documentElement.getAttribute("data-theme");
     document.documentElement.setAttribute("data-theme", cur === "light" ? "dark" : "light");
   };
+
+  el("captureScreenBtn").onclick = async () => {
+    try {
+      await captureScreenToAttachment();
+    } catch (err) {
+      el("sidebarStatus").textContent = "준비됨";
+      alert(`화면 캡쳐 실패: ${err.message || err}`);
+    }
+  };
+
+  el("messagesArea").addEventListener("click", async (e) => {
+    const btn = e.target.closest(".explain-screenshot-btn");
+    if (!btn) return;
+    const url = btn.dataset.imgUrl;
+    if (!url) return;
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const fname = url.split("/").pop() || "screenshot.png";
+      state.pendingAttachments.push({
+        filename: fname,
+        mime_type: blob.type || "image/png",
+        content_base64: b64,
+      });
+      el("chatInput").value = "방금 캡쳐한 이 화면이 어떤 이미지인지 주요 요소와 내용을 자세히 설명해줘";
+      await sendMessage();
+    } catch (err) {
+      alert(`이미지 설명 요청 실패: ${err.message || err}`);
+    }
+  });
 
   el("fileInput").onchange = async (e) => {
     for (const file of e.target.files) {
@@ -289,8 +719,8 @@ function bindEvents() {
         state.pendingAttachments.push({ filename: file.name, mime_type: file.type || "text/plain", extracted_text: text.slice(0, 20000) });
       }
     }
-    el("attachedChips").style.display = "inline-block";
-    el("attachedChips").textContent = `첨부 ${state.pendingAttachments.length}개`;
+    e.target.value = "";
+    renderAttachmentPreviews();
   };
 
   el("attachResourceBtn").onclick = async () => {

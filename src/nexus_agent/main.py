@@ -14,6 +14,8 @@ from nexus_agent.agent.hitl_manager import HITLManager
 from nexus_agent.agent.orchestrator import AgentOrchestrator
 from nexus_agent.agent.plugin_loader import load_plugin_hooks
 from nexus_agent.agent.policy_engine import PolicyEngine
+from nexus_agent.agent.snapshot_manager import SnapshotManager
+from nexus_agent.agent.workspace_context import WorkspaceContextBuilder
 from nexus_agent.api.deps import AppContainer
 from nexus_agent.api.mcp import orm_to_mcp_config
 from nexus_agent.api.router import api_router
@@ -54,6 +56,8 @@ def create_app(
             preserve_recent=cfg.preserve_recent_turns,
         )
         hooks = load_plugin_hooks()
+        snapshot_manager = SnapshotManager(cfg.resolved_workspace_root())
+        workspace_context_builder = WorkspaceContextBuilder()
         orchestrator = AgentOrchestrator(
             llm_registry=llm_registry,
             mcp_hub=mcp_hub,
@@ -62,6 +66,8 @@ def create_app(
             context_manager=context_manager,
             hooks=hooks,
             max_iterations=cfg.max_iterations,
+            snapshot_manager=snapshot_manager,
+            workspace_context_builder=workspace_context_builder,
         )
 
         container = AppContainer(
@@ -74,6 +80,8 @@ def create_app(
             policy_engine=policy_engine,
             hitl_manager=hitl_manager,
             orchestrator=orchestrator,
+            snapshot_manager=snapshot_manager,
+            workspace_context_builder=workspace_context_builder,
         )
         app.state.container = container
 

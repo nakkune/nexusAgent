@@ -59,3 +59,17 @@ class ServerHealthStatus(str, Enum):
     DISCONNECTED = "disconnected"
     DEGRADED = "degraded"
     ERROR = "error"
+
+
+class ApprovalMode(str, Enum):
+    SUGGEST = "suggest"
+    AUTO_EDIT = "auto_edit"
+    FULL_AUTO = "full_auto"
+
+
+class PlanStepStatus(str, Enum):
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
