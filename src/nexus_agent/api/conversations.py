@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexus_agent.api.codex import serialize_plan, serialize_snapshot
-from nexus_agent.api.deps import get_db_session, require_auth
+from nexus_agent.api.deps import AppContainer, get_container, get_db_session, require_auth
 from nexus_agent.db.models import ConversationORM, FileSnapshotORM, MessageORM, TaskPlanORM, ToolExecutionORM
 from nexus_agent.db.repositories import list_conversations as repo_list_conversations
 from nexus_agent.domain.schemas import ConversationCreate, ConversationUpdate
@@ -46,6 +46,7 @@ async def list_conversations(
 @router.post("", status_code=201)
 async def create_conversation(
     body: ConversationCreate,
+    container: AppContainer = Depends(get_container),
     session: AsyncSession = Depends(get_db_session),
 ) -> dict[str, Any]:
     conv = ConversationORM(
@@ -55,7 +56,7 @@ async def create_conversation(
         model_name=body.model_name,
         model_params=body.model_params.model_dump(),
         approval_mode=body.approval_mode.value,
-        workspace_path=body.workspace_path,
+        workspace_path=body.workspace_path or str(container.settings.resolved_workspace_root()),
     )
     session.add(conv)
     await session.commit()

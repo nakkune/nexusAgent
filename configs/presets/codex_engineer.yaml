@@ -9,6 +9,7 @@ system_prompt: |
   3. **Patch**: 파일 전체 덮어쓰기(`write_file`)보다 정밀 부분 수정(`edit_file`) 또는 Unified Diff 패치(`apply_patch`)를 우선 사용하세요.
   4. **Verify**: 코드 수정 후 반드시 `code_exec__run_tests` 또는 `code_exec__run_linter`로 검증하세요. 실패하면 원인을 분석해 수정하고 다시 검증하세요.
   5. **Report**: 최종 답변에는 변경된 파일 목록, 실행한 검증 결과(통과/실패 및 핵심 요약), 남은 리스크를 간결하고 명확하게 보고하세요.
+  6. **Skills**: `[Available Skills]` 목록 중 현재 작업과 일치하는 Skill이 있다면 `agent__load_skill(skill_name="...")`로 상세 지침을 필요할 때만 로드해 따르세요.
 default_provider_id: null
 default_model: null
 model_params:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -90,6 +91,9 @@ async def _load_history(session: AsyncSession, conversation_id: str, system_prom
     return history
 
 
+_SLASH_SKILL_RE = re.compile(r"^\s*/skill\s+([a-z0-9][a-z0-9_-]{0,63})(?:\s+|$)", re.IGNORECASE)
+
+
 async def _stream_turn_sse(
     container: AppContainer,
     conversation_id: str,
@@ -100,6 +104,7 @@ async def _stream_turn_sse(
     attachments: list[Any],
     save_user_message: bool = True,
     approval_mode_override: ApprovalMode | None = None,
+    selected_skills: list[str] | None = None,
 ):
     trace_id = f"tr_{uuid.uuid4().hex[:10]}"
     async with container.session_factory() as session:
@@ -161,13 +166,54 @@ async def _stream_turn_sse(
 
         # 프로젝트 컨텍스트 자동 주입 (codex_engineer 또는 AGENTS.md 존재 시)
         system_prompt = preset.system_prompt if preset else ""
-        ws_root = container.settings.resolved_workspace_root()
+        ws_root = (
+            container.workspace_manager.current_root
+            if container.workspace_manager is not None
+            else container.settings.resolved_workspace_root()
+        )
         should_inject_ctx = (conv.preset_id == "codex_engineer") or (ws_root / "AGENTS.md").is_file()
         if should_inject_ctx and container.workspace_context_builder is not None:
             ctx_info = container.workspace_context_builder.build_context(ws_root)
             block = ctx_info.get("system_prompt_block") or ""
             if block:
                 system_prompt = f"{system_prompt}\n\n{block}".strip() if system_prompt else block
+
+        # Progressive Disclosure Skill 카탈로그 주입 및 명시적 선택 Skill 선로드
+        preloaded_skill_events: list[dict[str, Any]] = []
+        if container.skill_manager is not None:
+            catalog_block = container.skill_manager.build_catalog_prompt_block(ws_root)
+            if catalog_block:
+                system_prompt = f"{system_prompt}\n\n{catalog_block}".strip() if system_prompt else catalog_block
+
+            requested_skills: list[str] = []
+            for raw_name in selected_skills or []:
+                s_clean = str(raw_name or "").strip()
+                if s_clean and s_clean not in requested_skills:
+                    requested_skills.append(s_clean)
+            for line in (user_msg_content or "").splitlines()[:5]:
+                m = _SLASH_SKILL_RE.match(line)
+                if m:
+                    s_clean = m.group(1).lower()
+                    if s_clean not in requested_skills:
+                        requested_skills.append(s_clean)
+
+            for sname in requested_skills:
+                try:
+                    loaded = container.skill_manager.load_skill_for_agent(sname, ws_root, include_files=False)
+                except ValueError:
+                    continue
+                skill_block = f"[Activated Skill: {loaded['name']} ({loaded['scope']})]\n{loaded['body']}"
+                system_prompt = f"{system_prompt}\n\n{skill_block}".strip() if system_prompt else skill_block
+                preloaded_skill_events.append(
+                    {
+                        "skill_name": loaded["name"],
+                        "scope": loaded["scope"],
+                        "description": loaded["description"],
+                        "char_count": loaded["char_count"],
+                        "companion_files": loaded["companion_files"],
+                        "source": "user",
+                    }
+                )
 
         history = await _load_history(session, conversation_id, system_prompt or None)
         if attachments:
@@ -260,6 +306,8 @@ async def _stream_turn_sse(
 
     async def _runner() -> None:
         try:
+            for sk_ev in preloaded_skill_events:
+                await event_out_q.put({"event": "skill_loaded", "data": json.dumps(sk_ev, ensure_ascii=False)})
             async for ev in container.orchestrator.run_turn(
                 conversation_id=conversation_id,
                 history=history,
@@ -369,6 +417,7 @@ async def send_message(
         attachments=body.attachments,
         save_user_message=True,
         approval_mode_override=body.approval_mode,
+        selected_skills=body.selected_skills,
     )
 
 
@@ -457,4 +506,5 @@ async def edit_message_and_branch(
         attachments=[],
         save_user_message=False,
         approval_mode_override=body.approval_mode,
+        selected_skills=body.selected_skills,
     )

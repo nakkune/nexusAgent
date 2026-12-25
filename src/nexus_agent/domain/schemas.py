@@ -105,6 +105,7 @@ class AgentEvent(BaseModel):
         "file_diff",
         "subagent_start",
         "subagent_result",
+        "skill_loaded",
         "usage",
         "error",
         "done",
@@ -192,6 +193,7 @@ class SendMessageRequest(BaseModel):
     approval_mode: ApprovalMode | None = None
     attached_resources: list[ResourceRef] = Field(default_factory=list)
     attachments: list[Attachment] = Field(default_factory=list)
+    selected_skills: list[str] = Field(default_factory=list)
 
 
 class EditMessageRequest(BaseModel):
@@ -199,6 +201,16 @@ class EditMessageRequest(BaseModel):
     model_override: ModelOverride | None = None
     enabled_mcp_servers: list[str] | None = None
     approval_mode: ApprovalMode | None = None
+    selected_skills: list[str] = Field(default_factory=list)
+
+
+class SkillSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    description: str = Field(default="", max_length=500)
+    body: str = Field(default="")
+    scope: Literal["workspace", "global"] = "workspace"
+    tags: list[str] = Field(default_factory=list)
+    enabled: bool = True
 
 
 class ApprovalDecisionRequest(BaseModel):

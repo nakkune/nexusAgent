@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 
@@ -188,3 +189,209 @@ async def test_codex_e2e_plan_diff_rollback_and_workspace_context(tmp_settings):
                 any(a.content_base64 == img_b64 for a in m.attachments)
                 for m in mock_llm.recorded_messages[0]
             )
+
+
+async def test_dynamic_workspace_switch_e2e(tmp_settings, tmp_path: Path):
+    import sys
+
+    ext_ws = tmp_path / "external_project"
+    ext_ws.mkdir(parents=True, exist_ok=True)
+    (ext_ws / "AGENTS.md").write_text("External project rule", encoding="utf-8")
+    (ext_ws / "ext_hello.py").write_text("print('external')\n", encoding="utf-8")
+
+    app = create_app(settings=tmp_settings, connect_mcp_on_startup=True)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # Initial workspace state
+            ws0 = await client.get("/api/v1/workspace")
+            assert ws0.status_code == 200
+            assert ws0.json()["workspace_root"] == str(tmp_settings.resolved_workspace_root())
+            assert "workspace_fs" in ws0.json()["workspace_servers"]
+
+            # Browse parent folder
+            br = await client.get("/api/v1/workspace/browse", params={"path": str(tmp_path)})
+            assert br.status_code == 200
+            assert any(d["name"] == "external_project" for d in br.json()["directories"])
+
+            # Reject OS root
+            bad_root = "C:\\" if sys.platform == "win32" else "/"
+            bad_resp = await client.post("/api/v1/workspace/switch", json={"path": bad_root})
+            assert bad_resp.status_code == 400
+
+            # Switch to external project and verify MCP server reconnects to new workspace
+            sw = await client.post("/api/v1/workspace/switch", json={"path": str(ext_ws)})
+            assert sw.status_code == 200
+            sw_data = sw.json()
+            assert sw_data["switched"] is True
+            assert sw_data["workspace_root"] == str(ext_ws.resolve())
+            assert "workspace_fs" in sw_data["reconnected_servers"]
+            assert sw_data["context"]["agents_md_path"] == "AGENTS.md"
+
+            # Execute workspace_fs__list_dir against newly bound workspace
+            ls_resp = await client.post(
+                "/api/v1/mcp/tools/execute",
+                json={"namespaced_tool": "workspace_fs__list_dir", "arguments": {"rel_path": "."}},
+            )
+            assert ls_resp.status_code == 200
+            assert ls_resp.json()["is_error"] is False
+            assert "ext_hello.py" in ls_resp.json()["content"]
+
+
+async def test_workspace_sandbox_api_e2e(tmp_settings):
+    app = create_app(settings=tmp_settings, connect_mcp_on_startup=True)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            s0 = await client.get("/api/v1/workspace/sandbox")
+            assert s0.status_code == 200
+            assert s0.json()["mode"] == "local"
+            assert "effective_backend" in s0.json()
+
+            # Reject invalid mode
+            bad = await client.post("/api/v1/workspace/sandbox", json={"mode": "invalid"})
+            assert bad.status_code == 400
+
+            # Switch to auto mode with network none
+            upd = await client.post(
+                "/api/v1/workspace/sandbox",
+                json={
+                    "mode": "auto",
+                    "docker_image": "python:3.12-slim",
+                    "docker_network": "none",
+                    "docker_memory": "512m",
+                    "docker_cpus": 1.5,
+                    "docker_readonly_root": True,
+                },
+            )
+            assert upd.status_code == 200
+            assert upd.json()["mode"] == "auto"
+            assert upd.json()["docker_memory"] == "512m"
+            assert upd.json()["code_exec_reconnected"] is True
+
+            # Fast summary reflected in GET /api/v1/workspace
+            ws = await client.get("/api/v1/workspace")
+            assert ws.status_code == 200
+            assert ws.json()["sandbox"]["mode"] == "auto"
+            assert ws.json()["sandbox"]["docker_network"] == "none"
+
+
+async def test_skills_crud_and_on_demand_load_e2e(tmp_settings):
+    app = create_app(settings=tmp_settings, connect_mcp_on_startup=False)
+    async with app.router.lifespan_context(app):
+        container = app.state.container
+        mock_llm = MockLLMProvider(
+            turns=[
+                [
+                    LLMStreamChunk(
+                        type="tool_call",
+                        tool_call=ToolCall(
+                            id="sk_call_1",
+                            name="agent__load_skill",
+                            arguments={"skill_name": "custom-deploy"},
+                        ),
+                    )
+                ],
+                [LLMStreamChunk(type="text_delta", delta="배포 스킬 지침을 로드했습니다.")],
+                [LLMStreamChunk(type="text_delta", delta="선택한 배포 스킬을 즉시 적용했습니다.")],
+            ]
+        )
+        container.llm_registry.register_override("mock-skill", mock_llm)
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # Built-in global skills are discoverable
+            list_resp = await client.get("/api/v1/skills")
+            assert list_resp.status_code == 200
+            skill_names = {s["name"] for s in list_resp.json()["skills"]}
+            assert "fastapi-endpoint-builder" in skill_names
+            assert "code-review-security" in skill_names
+
+            # Reject invalid skill name
+            bad_resp = await client.post(
+                "/api/v1/skills",
+                json={"name": "../bad", "description": "x", "body": "y", "scope": "workspace"},
+            )
+            assert bad_resp.status_code == 400
+
+            # Create workspace skill
+            save_resp = await client.post(
+                "/api/v1/skills",
+                json={
+                    "name": "custom-deploy",
+                    "description": "Custom deployment checklist",
+                    "body": "UNIQUE_DEPLOY_GUIDE_BODY_XYZ",
+                    "scope": "workspace",
+                    "tags": ["deploy"],
+                    "enabled": True,
+                },
+            )
+            assert save_resp.status_code == 200
+            assert save_resp.json()["saved"] is True
+
+            # Read detail
+            detail_resp = await client.get("/api/v1/skills/custom-deploy")
+            assert detail_resp.status_code == 200
+            assert "UNIQUE_DEPLOY_GUIDE_BODY_XYZ" in detail_resp.json()["body"]
+
+            conv = (
+                await client.post(
+                    "/api/v1/conversations",
+                    json={"title": "Skill E2E", "provider_id": "mock-skill", "model_name": "mock-model"},
+                )
+            ).json()
+
+            # Turn 1: progressive disclosure catalog (no full body) + agent__load_skill
+            events1 = []
+            async with client.stream(
+                "POST",
+                f"/api/v1/conversations/{conv['id']}/messages",
+                json={"content": "배포 절차 확인해줘"},
+            ) as sse1:
+                assert sse1.status_code == 200
+                cur_ev = None
+                async for line in sse1.aiter_lines():
+                    if line.startswith("event:"):
+                        cur_ev = line[6:].strip()
+                    elif line.startswith("data:") and cur_ev:
+                        events1.append((cur_ev, json.loads(line[5:].strip())))
+                        cur_ev = None
+
+            sys_turn1 = mock_llm.recorded_messages[0][0].content
+            assert "custom-deploy" in sys_turn1
+            assert "UNIQUE_DEPLOY_GUIDE_BODY_XYZ" not in sys_turn1
+            sk_evs1 = [d for e, d in events1 if e == "skill_loaded"]
+            assert len(sk_evs1) == 1
+            assert sk_evs1[0]["skill_name"] == "custom-deploy"
+            assert sk_evs1[0]["source"] == "agent"
+
+            # Turn 2: explicit selected_skills injects body immediately and emits skill_loaded (source="user")
+            mock_llm.recorded_messages.clear()
+            events2 = []
+            async with client.stream(
+                "POST",
+                f"/api/v1/conversations/{conv['id']}/messages",
+                json={"content": "바로 적용해줘", "selected_skills": ["custom-deploy"]},
+            ) as sse2:
+                assert sse2.status_code == 200
+                cur_ev = None
+                async for line in sse2.aiter_lines():
+                    if line.startswith("event:"):
+                        cur_ev = line[6:].strip()
+                    elif line.startswith("data:") and cur_ev:
+                        events2.append((cur_ev, json.loads(line[5:].strip())))
+                        cur_ev = None
+
+            sys_turn2 = mock_llm.recorded_messages[0][0].content
+            assert "UNIQUE_DEPLOY_GUIDE_BODY_XYZ" in sys_turn2
+            sk_evs2 = [d for e, d in events2 if e == "skill_loaded"]
+            assert len(sk_evs2) == 1
+            assert sk_evs2[0]["source"] == "user"
+
+            # Delete workspace skill
+            del_resp = await client.delete("/api/v1/skills/custom-deploy?scope=workspace")
+            assert del_resp.status_code == 200
+            assert del_resp.json()["deleted"] is True
+
+            gone_resp = await client.get("/api/v1/skills/custom-deploy")
+            assert gone_resp.status_code == 404

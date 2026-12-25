@@ -5,14 +5,15 @@ import json
 import mimetypes
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from nexus_agent.api.deps import AppContainer, get_container, get_db_session, require_auth
-from nexus_agent.db.models import ConversationORM, FileSnapshotORM, TaskPlanORM
+from nexus_agent.db.models import ConversationORM, FileSnapshotORM, MCPServerORM, TaskPlanORM
+from nexus_agent.domain.schemas import SkillSaveRequest
 
 router = APIRouter(tags=["codex"], dependencies=[Depends(require_auth)])
 
@@ -107,6 +108,128 @@ async def rollback_file_snapshot(
     }
 
 
+class WorkspaceSwitchRequest(BaseModel):
+    path: str
+    create_if_missing: bool = False
+    conversation_id: str | None = None
+
+
+class SandboxConfigUpdateRequest(BaseModel):
+    mode: str | None = None
+    docker_image: str | None = None
+    docker_network: str | None = None
+    docker_cpus: float | None = None
+    docker_memory: str | None = None
+    docker_pids_limit: int | None = None
+    docker_readonly_root: bool | None = None
+
+
+@router.get("/workspace/sandbox")
+async def get_workspace_sandbox(
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.workspace_manager is None:
+        raise HTTPException(status_code=500, detail="WorkspaceManager is not configured")
+    return await container.workspace_manager.get_sandbox_status()
+
+
+@router.post("/workspace/sandbox")
+async def update_workspace_sandbox(
+    body: SandboxConfigUpdateRequest,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.workspace_manager is None:
+        raise HTTPException(status_code=500, detail="WorkspaceManager is not configured")
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    try:
+        return await container.workspace_manager.update_sandbox_config(
+            updates=updates,
+            settings=container.settings,
+            mcp_hub=container.mcp_hub,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/workspace")
+async def get_workspace_state(
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.workspace_manager is None:
+        ws_root = container.settings.resolved_workspace_root()
+        ctx = container.workspace_context_builder.build_context(ws_root) if container.workspace_context_builder else {}
+        return {
+            "workspace_root": str(ws_root),
+            "name": ws_root.name or str(ws_root),
+            "default_workspace": str(ws_root),
+            "recent_workspaces": [str(ws_root)],
+            "workspace_servers": container.mcp_hub.list_workspace_bound_server_ids(),
+            "context": ctx,
+        }
+    ws_root = container.workspace_manager.current_root
+    ctx = container.workspace_context_builder.build_context(ws_root) if container.workspace_context_builder else {}
+    return {
+        **container.workspace_manager.get_state(),
+        "workspace_servers": container.mcp_hub.list_workspace_bound_server_ids(),
+        "context": ctx,
+    }
+
+
+@router.get("/workspace/browse")
+async def browse_workspace_directory(
+    path: str | None = Query(default=None),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.workspace_manager is None:
+        raise HTTPException(status_code=500, detail="WorkspaceManager is not configured")
+    try:
+        return container.workspace_manager.browse_directory(path)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/workspace/switch")
+async def switch_workspace(
+    body: WorkspaceSwitchRequest,
+    container: AppContainer = Depends(get_container),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    if container.workspace_manager is None:
+        raise HTTPException(status_code=500, detail="WorkspaceManager is not configured")
+    try:
+        result = await container.workspace_manager.switch_workspace(
+            raw_path=body.path,
+            settings=container.settings,
+            mcp_hub=container.mcp_hub,
+            snapshot_manager=container.snapshot_manager,
+            create_if_missing=body.create_if_missing,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    for sid in result.get("reconnected_servers") or []:
+        row = await session.get(MCPServerORM, sid)
+        if row is not None:
+            row.health_status = container.mcp_hub.get_health(sid)
+    if body.conversation_id:
+        conv = await session.get(ConversationORM, body.conversation_id)
+        if conv is not None:
+            conv.workspace_path = result["workspace_root"]
+    await session.commit()
+
+    ctx = (
+        container.workspace_context_builder.build_context(container.workspace_manager.current_root)
+        if container.workspace_context_builder
+        else {}
+    )
+    return {
+        "switched": True,
+        **result,
+        "workspace_servers": container.mcp_hub.list_workspace_bound_server_ids(),
+        "context": ctx,
+    }
+
+
 @router.get("/workspace/context")
 async def get_workspace_context(
     container: AppContainer = Depends(get_container),
@@ -178,3 +301,85 @@ async def get_workspace_screenshot(
     if not target.is_relative_to(sdir) or not target.is_file():
         raise HTTPException(status_code=404, detail="Screenshot not found")
     return FileResponse(target)
+
+
+def _active_workspace_root(container: AppContainer):
+    if container.workspace_manager is not None:
+        return container.workspace_manager.current_root
+    return container.settings.resolved_workspace_root()
+
+
+@router.get("/skills")
+async def list_skills(
+    include_disabled: bool = Query(default=True),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.skill_manager is None:
+        raise HTTPException(status_code=500, detail="SkillManager is not configured")
+    ws_root = _active_workspace_root(container)
+    return {
+        "workspace_root": str(ws_root),
+        "skills": container.skill_manager.list_skills(ws_root, include_disabled=include_disabled),
+    }
+
+
+@router.get("/skills/{name}")
+async def get_skill_detail(
+    name: str,
+    scope: str | None = Query(default=None),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.skill_manager is None:
+        raise HTTPException(status_code=500, detail="SkillManager is not configured")
+    ws_root = _active_workspace_root(container)
+    try:
+        skill = container.skill_manager.get_skill(name, ws_root, scope=scope)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if skill is None:
+        raise HTTPException(status_code=404, detail=f"Skill '{name}' not found")
+    return skill
+
+
+@router.post("/skills")
+async def save_skill(
+    body: SkillSaveRequest,
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.skill_manager is None:
+        raise HTTPException(status_code=500, detail="SkillManager is not configured")
+    ws_root = _active_workspace_root(container)
+    try:
+        saved = container.skill_manager.save_skill(
+            name=body.name,
+            description=body.description,
+            body=body.body,
+            scope=body.scope,
+            workspace_root=ws_root,
+            tags=body.tags,
+            enabled=body.enabled,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"saved": True, "skill": saved}
+
+
+@router.delete("/skills/{name}")
+async def delete_skill(
+    name: str,
+    scope: str = Query(default="workspace"),
+    container: AppContainer = Depends(get_container),
+) -> dict[str, Any]:
+    if container.skill_manager is None:
+        raise HTTPException(status_code=500, detail="SkillManager is not configured")
+    ws_root = _active_workspace_root(container)
+    try:
+        return container.skill_manager.delete_skill(
+            name=name,
+            scope=scope,  # type: ignore[arg-type]
+            workspace_root=ws_root,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

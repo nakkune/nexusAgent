@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from nexus_agent.agent.hitl_manager import HITLManager
 from nexus_agent.agent.orchestrator import AgentOrchestrator
 from nexus_agent.agent.policy_engine import PolicyEngine
+from nexus_agent.agent.skill_manager import SkillManager
 from nexus_agent.agent.snapshot_manager import SnapshotManager
 from nexus_agent.agent.workspace_context import WorkspaceContextBuilder
+from nexus_agent.agent.workspace_manager import WorkspaceManager
 from nexus_agent.core.config import Settings
 from nexus_agent.core.security import SecretVault
 from nexus_agent.llm.registry import LLMProviderRegistry
@@ -31,6 +33,8 @@ class AppContainer:
     orchestrator: AgentOrchestrator
     snapshot_manager: SnapshotManager | None = None
     workspace_context_builder: WorkspaceContextBuilder | None = None
+    workspace_manager: WorkspaceManager | None = None
+    skill_manager: SkillManager | None = None
     active_runs: dict[str, asyncio.Task] = field(default_factory=dict)
 
 

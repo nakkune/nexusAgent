@@ -243,3 +243,81 @@ async def test_desktop_capture_falls_back_to_browser_on_invalid_handle(tmp_path:
         assert res.data["image_url"] == "/api/v1/workspace/screenshots/fallback_browser.png"
         assert "note" in res.data
         assert (tmp_path / "qa_screenshots" / "fallback_browser.png").exists()
+
+
+async def test_code_exec_docker_args_and_modes(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setenv("EXEC_SANDBOX_MODE", "docker")
+    monkeypatch.setenv("EXEC_DOCKER_IMAGE", "python:3.12-slim")
+    monkeypatch.setenv("EXEC_DOCKER_NETWORK", "none")
+    monkeypatch.setenv("EXEC_DOCKER_READONLY_ROOT", "true")
+
+    import mcp_servers.code_exec as exec_mod
+
+    importlib.reload(exec_mod)
+
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    cfg = exec_mod._get_sandbox_config()
+    args = exec_mod._build_docker_run_args("pytest -q", tmp_path, sub, cfg, "nexus_sbx_test")
+    assert "docker" in args
+    assert "--rm" in args
+    assert "--init" in args
+    assert "--cap-drop" in args and "ALL" in args
+    assert "--security-opt" in args and "no-new-privileges" in args
+    assert "--read-only" in args
+    assert "--network" in args and "none" in args
+    assert f"{tmp_path}:/workspace:rw" in args
+    assert "/workspace/sub" in args
+
+    # docker mode fails closed when daemon unavailable
+    monkeypatch.setattr(exec_mod, "_check_docker_daemon_sync", lambda timeout=3.0: (False, "daemon down"))
+    async with Client(exec_mod.mcp) as client:
+        st = await client.call_tool("get_sandbox_status", {})
+        assert st.data["mode"] == "docker"
+        assert st.data["docker_available"] is False
+        assert st.data["effective_backend"] == "unavailable"
+        with pytest.raises(Exception, match="DockerSandboxUnavailableError"):
+            await client.call_tool("run_command", {"command": "echo hi"})
+
+    # auto mode falls back cleanly to local when daemon unavailable
+    monkeypatch.setenv("EXEC_SANDBOX_MODE", "auto")
+    async with Client(exec_mod.mcp) as client:
+        res_auto = await client.call_tool(
+            "run_command",
+            {"command": f'"{sys.executable}" -c "print(\'fallback-ok\')"'},
+        )
+        assert res_auto.data["success"] is True
+        assert res_auto.data["sandbox_backend"] == "local"
+        assert "fallback_reason" in res_auto.data
+
+    # docker mode executes with mocked Docker backend and uses python3 for tests
+    monkeypatch.setenv("EXEC_SANDBOX_MODE", "docker")
+    monkeypatch.setattr(exec_mod, "_check_docker_daemon_sync", lambda timeout=3.0: (True, "29.9.3"))
+    seen_cmd: dict = {}
+
+    async def _fake_exec_docker(command, root, cwd, timeout_seconds, cfg):
+        seen_cmd["command"] = command
+        seen_cmd["mount"] = f"{root}:/workspace"
+        return {
+            "command": command,
+            "cwd": str(cwd),
+            "exit_code": 0,
+            "timed_out": False,
+            "duration_ms": 12,
+            "stdout": "1 passed",
+            "stderr": "",
+            "success": True,
+            "sandbox_backend": "docker",
+            "docker_image": cfg["docker_image"],
+            "docker_network": cfg["docker_network"],
+            "workspace_mount": f"{root}:/workspace",
+        }
+
+    monkeypatch.setattr(exec_mod, "_exec_docker", _fake_exec_docker)
+    async with Client(exec_mod.mcp) as client:
+        t_res = await client.call_tool("run_tests", {"runner": "auto", "target": "."})
+        assert t_res.data["success"] is True
+        assert t_res.data["sandbox_backend"] == "docker"
+        assert seen_cmd["command"].startswith("python3 -m pytest")
+        assert seen_cmd["mount"] == f"{tmp_path}:/workspace"

@@ -35,9 +35,15 @@ app = typer.Typer(name="nexus-agent", help="NexusAgent CLI — Web Chat, FastMCP
 def serve(
     host: str = typer.Option("127.0.0.1", help="Bind host"),
     port: int = typer.Option(8000, help="Bind port"),
+    workspace: str | None = typer.Option(None, help="초기 작업공간 디렉토리 경로"),
     reload: bool = typer.Option(False, help="Enable auto-reload for development"),
 ) -> None:
     """FastAPI 웹 채팅 + FastMCP 에이전트 서버를 실행한다."""
+    if workspace:
+        import os
+
+        os.environ["WORKSPACE_ROOT"] = str(Path(workspace).expanduser().resolve())
+        os.environ["NEXUS_FORCE_DEFAULT_WORKSPACE"] = "1"
     if reload:
         uvicorn.run("nexus_agent.main:create_app", factory=True, host=host, port=port, reload=True)
     else:

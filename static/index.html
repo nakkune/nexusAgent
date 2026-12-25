@@ -25,13 +25,14 @@
       <div class="topbar-right">
         <span id="costBadge" class="badge">$0.0000</span>
         <button id="openWorkspaceBtn">📁 Workspace</button>
+        <button id="openSkillsBtn" title="Skills (SKILL.md) 관리">🧩 Skills</button>
         <button id="openProvidersBtn">LLM / 로컬 탐지</button>
         <button id="openMetricsBtn">사용량</button>
         <button id="themeToggleBtn">☀ / 🌙</button>
       </div>
     </header>
 
-    <div class="workspace-grid">
+    <div id="workspaceGrid" class="workspace-grid">
       <aside class="sidebar">
         <div class="sidebar-head">
           <button id="newChatBtn" class="primary">+ New Chat (Ctrl+K)</button>
@@ -43,11 +44,15 @@
 
       <main class="chat-main">
         <div class="chat-header">
-          <div id="activeConvTitle" style="font-weight:600;">새 대화</div>
-          <div style="display:flex;gap:6px;">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <button id="toggleSidebarBtn" class="small panel-toggle-btn" title="왼쪽 패널 접기/펼치기 (Ctrl+B)" aria-expanded="true">◀ 목록</button>
+            <div id="activeConvTitle" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">새 대화</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
             <button id="regenerateBtn" class="small">재생성</button>
             <button id="exportMdBtn" class="small">Export MD</button>
             <button id="exportJsonBtn" class="small">Export JSON</button>
+            <button id="toggleInspectorBtn" class="small panel-toggle-btn" title="오른쪽 패널 접기/펼치기 (Ctrl+])" aria-expanded="true">패널 ▶</button>
           </div>
         </div>
 
@@ -63,6 +68,7 @@
             <div class="composer-toolbar">
               <button id="attachResourceBtn" class="small">@ Resource</button>
               <button id="insertPromptBtn" class="small">/ Prompt</button>
+              <button id="attachSkillBtn" class="small" title="이번 메시지에 Skill 지침 직접 적용">🧩 Skill</button>
               <button id="captureScreenBtn" class="small">📸 화면 캡쳐</button>
               <label class="small" style="cursor:pointer;">
                 📎 파일 첨부

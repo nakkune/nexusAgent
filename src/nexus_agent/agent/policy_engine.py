@@ -20,6 +20,7 @@ _WORKSPACE_EDIT_TOOLS = {
 _VIRTUAL_AGENT_TOOLS = {
     "agent__update_plan",
     "agent__delegate_subtask",
+    "agent__load_skill",
 }
 _CHAINING_RE = re.compile(r"[;&|><`]|\$\(")
 

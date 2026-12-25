@@ -315,5 +315,26 @@ export function createLiveAssistantRow(area) {
       }
       area.scrollTop = area.scrollHeight;
     },
+    addSkillLoaded(data) {
+      const card = document.createElement("div");
+      card.className = "skill-loaded-card";
+      const scope = escapeHtml(data.scope || "global");
+      const sourceLabel = data.source === "user" ? "직접 선택" : "자동 로드";
+      const chars = Number(data.char_count || 0).toLocaleString();
+      const desc = data.description ? `<div class="skill-loaded-desc">${escapeHtml(data.description)}</div>` : "";
+      card.innerHTML = `
+        <div class="skill-loaded-head">
+          <span>🧩 Skill 로드됨: <code>${escapeHtml(data.skill_name || "")}</code></span>
+          <span style="display:flex;gap:4px;align-items:center;">
+            <span class="skill-badge ${scope}">${scope}</span>
+            <span class="skill-badge source">${sourceLabel}</span>
+            <span class="skill-badge">${chars}자</span>
+          </span>
+        </div>
+        ${desc}
+      `;
+      toolsContainer.appendChild(card);
+      area.scrollTop = area.scrollHeight;
+    },
   };
 }

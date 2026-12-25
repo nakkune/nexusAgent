@@ -51,6 +51,7 @@ class MCPHubManager:
         self._prompts: dict[str, list[dict[str, Any]]] = {}
         self._health: dict[str, str] = {}
         self._in_memory_targets: dict[str, Any] = {}
+        self.sandbox_env: dict[str, str] = {}
         self.log_buffer = MCPServerLogBuffer()
 
     def register_in_memory_server(self, server_id: str, fastmcp_instance: Any) -> None:
@@ -71,6 +72,8 @@ class MCPHubManager:
                     env[k] = v
             else:
                 env[k] = v
+        if "WORKSPACE_ROOT" in custom_env and self.sandbox_env:
+            env.update(self.sandbox_env)
         return env
 
     def _build_transport(self, cfg: MCPServerConfig) -> Any:
@@ -183,6 +186,30 @@ class MCPHubManager:
     async def shutdown(self) -> None:
         for sid in list(self._clients.keys()):
             await self.disconnect_server(sid)
+
+    def list_workspace_bound_server_ids(self) -> list[str]:
+        return [
+            cfg.id
+            for cfg in self._configs.values()
+            if cfg.is_enabled and "WORKSPACE_ROOT" in (cfg.env or {})
+        ]
+
+    async def reconnect_workspace_servers(self) -> list[str]:
+        targets = [
+            cfg
+            for cfg in self._configs.values()
+            if cfg.is_enabled and "WORKSPACE_ROOT" in (cfg.env or {})
+        ]
+        if not targets:
+            return []
+        await asyncio.gather(*(self.connect_server(cfg) for cfg in targets))
+        return [cfg.id for cfg in targets]
+
+    async def reconnect_server_by_id(self, server_id: str) -> bool:
+        cfg = self._configs.get(server_id)
+        if cfg is None or not cfg.is_enabled:
+            return False
+        return await self.connect_server(cfg)
 
     def get_health(self, server_id: str) -> str:
         return self._health.get(server_id, ServerHealthStatus.DISCONNECTED.value)

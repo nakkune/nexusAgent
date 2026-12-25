@@ -17,3 +17,12 @@ logging:
 ui:
   default_theme: dark
   app_title: NexusAgent
+
+sandbox:
+  mode: local
+  docker_image: python:3.12-slim
+  docker_network: none
+  docker_cpus: 2.0
+  docker_memory: 1024m
+  docker_pids_limit: 128
+  docker_readonly_root: true

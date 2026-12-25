@@ -47,6 +47,14 @@ class Settings(BaseSettings):
     context_compaction_ratio: float = 0.8
     preserve_recent_turns: int = 6
 
+    exec_sandbox_mode: str = "local"
+    exec_docker_image: str = "python:3.12-slim"
+    exec_docker_network: str = "none"
+    exec_docker_cpus: float = 2.0
+    exec_docker_memory: str = "1024m"
+    exec_docker_pids_limit: int = 128
+    exec_docker_readonly_root: bool = True
+
     project_root: Path = Field(default_factory=lambda: Path.cwd())
     yaml_config: dict[str, Any] = Field(default_factory=dict)
 
@@ -111,6 +119,23 @@ def get_settings() -> Settings:
         settings.preserve_recent_turns = int(agent_cfg["preserve_recent_turns"])
     if "level" in log_cfg and "LOG_LEVEL" not in _env_keys():
         settings.log_level = str(log_cfg["level"])
+
+    sandbox_cfg = yaml_cfg.get("sandbox", {})
+    env_k = _env_keys()
+    if "mode" in sandbox_cfg and "EXEC_SANDBOX_MODE" not in env_k:
+        settings.exec_sandbox_mode = str(sandbox_cfg["mode"])
+    if "docker_image" in sandbox_cfg and "EXEC_DOCKER_IMAGE" not in env_k:
+        settings.exec_docker_image = str(sandbox_cfg["docker_image"])
+    if "docker_network" in sandbox_cfg and "EXEC_DOCKER_NETWORK" not in env_k:
+        settings.exec_docker_network = str(sandbox_cfg["docker_network"])
+    if "docker_cpus" in sandbox_cfg and "EXEC_DOCKER_CPUS" not in env_k:
+        settings.exec_docker_cpus = float(sandbox_cfg["docker_cpus"])
+    if "docker_memory" in sandbox_cfg and "EXEC_DOCKER_MEMORY" not in env_k:
+        settings.exec_docker_memory = str(sandbox_cfg["docker_memory"])
+    if "docker_pids_limit" in sandbox_cfg and "EXEC_DOCKER_PIDS_LIMIT" not in env_k:
+        settings.exec_docker_pids_limit = int(sandbox_cfg["docker_pids_limit"])
+    if "docker_readonly_root" in sandbox_cfg and "EXEC_DOCKER_READONLY_ROOT" not in env_k:
+        settings.exec_docker_readonly_root = bool(sandbox_cfg["docker_readonly_root"])
 
     settings.ensure_secret_key()
     return settings

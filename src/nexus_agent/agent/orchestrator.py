@@ -15,6 +15,7 @@ from typing import Any
 from nexus_agent.agent.context_manager import ContextManager
 from nexus_agent.agent.hitl_manager import HITLManager
 from nexus_agent.agent.policy_engine import PolicyEngine
+from nexus_agent.agent.skill_manager import SkillManager
 from nexus_agent.agent.snapshot_manager import SnapshotManager
 from nexus_agent.agent.workspace_context import WorkspaceContextBuilder
 from nexus_agent.domain.enums import (
@@ -59,6 +60,11 @@ _LOCAL_CORE_TOOLS = (
     "workspace_fs__read_file",
     "workspace_fs__edit_file",
     "workspace_fs__write_file",
+    "agent__load_skill",
+)
+
+_LOCAL_SKILL_KEYWORDS = (
+    "skill", "스킬", "가이드", "체크리스트", "절차", "리뷰", "보안", "엔드포인트", "매뉴얼",
 )
 
 
@@ -96,6 +102,8 @@ def _select_tools_for_local_llm(
             score += 12
         if name in _LOCAL_CORE_TOOLS:
             score += 2
+        if name == "agent__load_skill" and any(kw in latest_user_text for kw in _LOCAL_SKILL_KEYWORDS):
+            score += 10
         if name == "agent__update_plan" and len(latest_user_text) > 30:
             score += 1
         scored.append((score, -idx, tool))
@@ -239,6 +247,27 @@ _DELEGATE_SUBTASK_SCHEMA: dict[str, Any] = {
 }
 
 
+_LOAD_SKILL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "agent__load_skill",
+        "description": "작업과 관련된 Skill(SKILL.md)의 전체 지침과 참고 문서를 필요할 때만 온디맨드로 로드한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "skill_name": {"type": "string", "description": "로드할 Skill 이름 (slug)"},
+                "include_files": {
+                    "type": "boolean",
+                    "description": "scripts/references/resources 하위 텍스트 파일 내용 일부를 함께 로드할지 여부",
+                    "default": False,
+                },
+            },
+            "required": ["skill_name"],
+        },
+    },
+}
+
+
 class AgentOrchestrator:
     """ReAct 루프, 병렬 MCP 도구 호출, 가상 Codex 도구, 스냅샷/Diff, HITL 승인 및 LoopGuard 오케스트레이터."""
 
@@ -253,6 +282,7 @@ class AgentOrchestrator:
         max_iterations: int = 12,
         snapshot_manager: SnapshotManager | None = None,
         workspace_context_builder: WorkspaceContextBuilder | None = None,
+        skill_manager: SkillManager | None = None,
     ) -> None:
         self.llm_registry = llm_registry
         self.mcp_hub = mcp_hub
@@ -263,6 +293,12 @@ class AgentOrchestrator:
         self.max_iterations = max_iterations
         self.snapshot_manager = snapshot_manager
         self.workspace_context_builder = workspace_context_builder
+        self.skill_manager = skill_manager
+
+    def _resolve_workspace_root(self) -> Path | None:
+        if self.snapshot_manager is not None:
+            return self.snapshot_manager.workspace_root
+        return getattr(self.mcp_hub, "workspace_root", None)
 
     @staticmethod
     def _normalize_plan(args: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
@@ -328,6 +364,10 @@ class AgentOrchestrator:
             if subagent_depth == 0:
                 tools.append(_UPDATE_PLAN_SCHEMA)
                 tools.append(_DELEGATE_SUBTASK_SCHEMA)
+                if self.skill_manager is not None:
+                    ws_root_for_tools = self._resolve_workspace_root()
+                    if ws_root_for_tools is not None and self.skill_manager.list_skills(ws_root_for_tools, include_disabled=False):
+                        tools.append(_LOAD_SKILL_SCHEMA)
         messages = list(history)
 
         yield AgentEvent(
@@ -602,6 +642,67 @@ class AgentOrchestrator:
                         name=tc.name,
                         is_error=sub_error,
                         content=summary,
+                    )
+
+                # 가상 도구 3: agent__load_skill (Progressive Disclosure 온디맨드 Skill 로더)
+                if tc.name == "agent__load_skill":
+                    if self.skill_manager is None:
+                        return tc, ToolResult(
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            is_error=True,
+                            content="SkillLoadError: SkillManager is not configured.",
+                        )
+                    ws_root_skill = self._resolve_workspace_root()
+                    if ws_root_skill is None:
+                        return tc, ToolResult(
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            is_error=True,
+                            content="SkillLoadError: Active workspace root is unavailable.",
+                        )
+                    skill_name = str(tc.arguments.get("skill_name") or "").strip()
+                    include_files = bool(tc.arguments.get("include_files", False))
+                    try:
+                        loaded = self.skill_manager.load_skill_for_agent(
+                            skill_name,
+                            ws_root_skill,
+                            include_files=include_files,
+                        )
+                    except ValueError as exc:
+                        return tc, ToolResult(
+                            tool_call_id=tc.id,
+                            name=tc.name,
+                            is_error=True,
+                            content=f"SkillLoadError: {exc}",
+                        )
+
+                    await event_queue.put(
+                        AgentEvent(
+                            event="skill_loaded",
+                            data={
+                                "skill_name": loaded["name"],
+                                "scope": loaded["scope"],
+                                "description": loaded["description"],
+                                "char_count": loaded["char_count"],
+                                "companion_files": loaded["companion_files"],
+                                "source": "agent",
+                            },
+                        )
+                    )
+                    parts = [
+                        f"[Loaded Skill: {loaded['name']} ({loaded['scope']})]",
+                        loaded["body"],
+                    ]
+                    if loaded["companion_contents"]:
+                        parts.append("\n[Companion Files]")
+                        for rel_path, file_text in loaded["companion_contents"].items():
+                            parts.append(f"\n--- {rel_path} ---\n{file_text}")
+                    return tc, ToolResult(
+                        tool_call_id=tc.id,
+                        name=tc.name,
+                        is_error=False,
+                        content="\n".join(parts),
                     )
 
                 server_id, orig_tool = split_namespaced_tool_name(tc.name)

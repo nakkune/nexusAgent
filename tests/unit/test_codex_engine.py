@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 
+import pytest
+
 from nexus_agent.agent.context_manager import ContextManager
 from nexus_agent.agent.hitl_manager import HITLManager
 from nexus_agent.agent.orchestrator import AgentOrchestrator
@@ -491,3 +493,197 @@ def test_anthropic_and_gemini_image_attachment_payloads():
     assert sys_g == "sys"
     user_parts = g_contents[-1].parts
     assert any(getattr(p, "inline_data", None) is not None for p in user_parts)
+
+
+async def test_workspace_manager_validation_browse_and_persistence(tmp_path: Path):
+    import sys
+
+    import pytest
+
+    from nexus_agent.agent.workspace_manager import WorkspaceManager
+    from nexus_agent.core.config import Settings
+
+    default_ws = tmp_path / "default_ws"
+    default_ws.mkdir()
+    proj_ws = tmp_path / "other_project"
+    proj_ws.mkdir()
+    (proj_ws / ".git").mkdir()
+    (proj_ws / "AGENTS.md").write_text("Custom instructions", encoding="utf-8")
+    (proj_ws / "node_modules").mkdir()
+    state_file = tmp_path / "data" / "workspace_state.json"
+
+    wm = WorkspaceManager(default_root=default_ws, state_file=state_file)
+    assert wm.current_root == default_ws.resolve()
+
+    # Block OS roots
+    root_bad = "C:\\" if sys.platform == "win32" else "/"
+    with pytest.raises(ValueError):
+        wm.validate_workspace_path(root_bad)
+
+    # Browse detects git & AGENTS.md, skips node_modules
+    browsed = wm.browse_directory(str(tmp_path))
+    names = {d["name"]: d for d in browsed["directories"]}
+    assert "other_project" in names
+    assert names["other_project"]["has_git"] is True
+    assert names["other_project"]["has_agents_md"] is True
+
+    proj_browse = wm.browse_directory(str(proj_ws))
+    assert not any(d["name"] == "node_modules" for d in proj_browse["directories"])
+
+    # Switch & persist
+    settings = Settings(project_root=tmp_path, workspace_root=str(default_ws))
+    hub = MCPHubManager(tmp_path, default_ws)
+    snap = SnapshotManager(default_ws)
+    res = await wm.switch_workspace(str(proj_ws), settings=settings, mcp_hub=hub, snapshot_manager=snap)
+    assert res["workspace_root"] == str(proj_ws.resolve())
+    assert settings.workspace_root == str(proj_ws.resolve())
+    assert hub.workspace_root == proj_ws.resolve()
+    assert snap.workspace_root == proj_ws.resolve()
+    assert state_file.exists()
+
+    # Reload preserves last selected workspace
+    wm_reloaded = WorkspaceManager(default_root=default_ws, state_file=state_file)
+    assert wm_reloaded.current_root == proj_ws.resolve()
+    assert str(proj_ws.resolve()) == wm_reloaded.recent_workspaces[0]
+
+
+def test_skill_manager_discovery_override_and_crud(tmp_path: Path):
+    from nexus_agent.agent.skill_manager import SkillManager
+
+    proj_root = tmp_path / "proj"
+    ws_root = tmp_path / "ws"
+    (proj_root / "skills" / "common-guide").mkdir(parents=True)
+    (proj_root / "skills" / "common-guide" / "SKILL.md").write_text(
+        "---\nname: common-guide\ndescription: Global desc\ntags:\n- global\nenabled: true\n---\n\nGLOBAL_SECRET_BODY\n",
+        encoding="utf-8",
+    )
+    (proj_root / "skills" / "disabled-one").mkdir(parents=True)
+    (proj_root / "skills" / "disabled-one" / "SKILL.md").write_text(
+        "---\nname: disabled-one\ndescription: Disabled\nenabled: false\n---\n\nHIDDEN\n",
+        encoding="utf-8",
+    )
+    # .agents/skills workspace skill
+    agents_skill = ws_root / ".agents" / "skills" / "ws-helper"
+    (agents_skill / "references").mkdir(parents=True)
+    (agents_skill / "SKILL.md").write_text(
+        "---\nname: ws-helper\ndescription: Workspace helper\ntags: [ws]\n---\n\nWS_HELPER_BODY\n",
+        encoding="utf-8",
+    )
+    (agents_skill / "references" / "notes.md").write_text("REF_DETAIL_TEXT", encoding="utf-8")
+
+    # Workspace override of global skill
+    (ws_root / "skills" / "common-guide").mkdir(parents=True)
+    (ws_root / "skills" / "common-guide" / "SKILL.md").write_text(
+        "---\nname: common-guide\ndescription: Workspace override desc\n---\n\nWS_OVERRIDE_BODY\n",
+        encoding="utf-8",
+    )
+
+    mgr = SkillManager(project_root=proj_root)
+
+    # Discovery & override precedence
+    all_skills = mgr.list_skills(ws_root, include_disabled=True)
+    by_name = {s["name"]: s for s in all_skills}
+    assert set(by_name.keys()) == {"common-guide", "ws-helper", "disabled-one"}
+    assert by_name["common-guide"]["scope"] == "workspace"
+    assert by_name["common-guide"]["overrides_global"] is True
+    assert "body" not in by_name["common-guide"]
+
+    # Progressive disclosure catalog excludes body & disabled skills
+    catalog = mgr.build_catalog_prompt_block(ws_root)
+    assert "common-guide" in catalog
+    assert "ws-helper" in catalog
+    assert "disabled-one" not in catalog
+    assert "WS_OVERRIDE_BODY" not in catalog
+    assert "WS_HELPER_BODY" not in catalog
+
+    # On-demand load with companion files
+    loaded = mgr.load_skill_for_agent("ws-helper", ws_root, include_files=True)
+    assert loaded["body"] == "WS_HELPER_BODY"
+    assert loaded["companion_contents"]["references/notes.md"] == "REF_DETAIL_TEXT"
+
+    # Disabled skill cannot be loaded for agent
+    with pytest.raises(ValueError):
+        mgr.load_skill_for_agent("disabled-one", ws_root)
+
+    # Invalid name / traversal blocked
+    for bad in ("../escape", "bad/name", "UpperCase", "a b", ""):
+        with pytest.raises(ValueError):
+            mgr.save_skill(bad, "d", "b", "workspace", ws_root)
+
+    # Save & delete CRUD
+    saved = mgr.save_skill(
+        name="deploy-check",
+        description="Deploy steps",
+        body="Step 1: Verify tests.",
+        scope="workspace",
+        workspace_root=ws_root,
+        tags=["ops", "deploy"],
+        enabled=True,
+    )
+    assert saved["name"] == "deploy-check"
+    assert saved["tags"] == ["ops", "deploy"]
+    assert mgr.delete_skill("deploy-check", "workspace", ws_root)["deleted"] is True
+    with pytest.raises(FileNotFoundError):
+        mgr.delete_skill("deploy-check", "workspace", ws_root)
+
+
+async def test_orchestrator_load_skill_virtual_tool(tmp_path: Path):
+    from nexus_agent.agent.skill_manager import SkillManager
+
+    proj_root = tmp_path / "proj"
+    ws_root = tmp_path / "ws"
+    ws_root.mkdir(parents=True)
+    skill_mgr = SkillManager(project_root=proj_root)
+    skill_mgr.save_skill(
+        name="qa-checklist",
+        description="QA checks before release",
+        body="CHECKLIST_UNIQUE_TOKEN: run smoke tests",
+        scope="workspace",
+        workspace_root=ws_root,
+        tags=["qa"],
+        enabled=True,
+    )
+
+    hub = MCPHubManager(proj_root, ws_root)
+    policy = PolicyEngine()
+    assert policy.evaluate("c1", "agent__load_skill", {"skill_name": "qa-checklist"}, ApprovalMode.SUGGEST)[0] == PolicyAction.AUTO_ALLOW
+
+    mock_llm = MockLLMProvider(
+        turns=[
+            [
+                LLMStreamChunk(
+                    type="tool_call",
+                    tool_call=ToolCall(id="sk1", name="agent__load_skill", arguments={"skill_name": "qa-checklist"}),
+                )
+            ],
+            [LLMStreamChunk(type="text_delta", delta="체크리스트를 확인했습니다.")],
+        ]
+    )
+    orch = AgentOrchestrator(
+        llm_registry=None,
+        mcp_hub=hub,
+        policy_engine=policy,
+        hitl_manager=HITLManager(timeout_seconds=10),
+        context_manager=ContextManager(),
+        skill_manager=skill_mgr,
+    )
+
+    events = [
+        ev
+        async for ev in orch.run_turn(
+            conversation_id="conv_skill",
+            history=[ChatMessage(role=Role.USER, content="QA 체크리스트 스킬 참고해서 확인해줘")],
+            provider=mock_llm,
+            provider_id="mock",
+            model="mock-model",
+            params=ModelParams(),
+            approval_mode=ApprovalMode.SUGGEST,
+        )
+    ]
+    await hub.shutdown()
+
+    skill_events = [e for e in events if e.event == "skill_loaded"]
+    assert len(skill_events) == 1
+    assert skill_events[0].data["skill_name"] == "qa-checklist"
+    assert skill_events[0].data["source"] == "agent"
+    assert any("CHECKLIST_UNIQUE_TOKEN" in m.content for m in mock_llm.recorded_messages[1] if m.role == Role.TOOL)

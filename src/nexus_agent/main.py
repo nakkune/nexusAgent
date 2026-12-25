@@ -9,13 +9,17 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
+import os
+
 from nexus_agent.agent.context_manager import ContextManager
 from nexus_agent.agent.hitl_manager import HITLManager
 from nexus_agent.agent.orchestrator import AgentOrchestrator
 from nexus_agent.agent.plugin_loader import load_plugin_hooks
 from nexus_agent.agent.policy_engine import PolicyEngine
+from nexus_agent.agent.skill_manager import SkillManager
 from nexus_agent.agent.snapshot_manager import SnapshotManager
 from nexus_agent.agent.workspace_context import WorkspaceContextBuilder
+from nexus_agent.agent.workspace_manager import WorkspaceManager
 from nexus_agent.api.deps import AppContainer
 from nexus_agent.api.mcp import orm_to_mcp_config
 from nexus_agent.api.router import api_router
@@ -48,7 +52,37 @@ def create_app(
 
         vault = SecretVault(cfg.ensure_secret_key())
         llm_registry = LLMProviderRegistry(vault)
-        mcp_hub = MCPHubManager(cfg.project_root, cfg.resolved_workspace_root())
+
+        if cfg.database_url.startswith("sqlite"):
+            db_part = cfg.database_url.split("///", 1)[-1]
+            if db_part and db_part != ":memory:":
+                state_file = (Path(db_part).resolve().parent / "workspace_state.json")
+            else:
+                state_file = (cfg.project_root / "data" / "workspace_state.json").resolve()
+        else:
+            state_file = (cfg.project_root / "data" / "workspace_state.json").resolve()
+
+        prefer_default = bool(os.environ.get("NEXUS_FORCE_DEFAULT_WORKSPACE"))
+        workspace_manager = WorkspaceManager(
+            default_root=cfg.resolved_workspace_root(),
+            state_file=state_file,
+            prefer_default=prefer_default,
+            default_sandbox_config={
+                "mode": cfg.exec_sandbox_mode,
+                "docker_image": cfg.exec_docker_image,
+                "docker_network": cfg.exec_docker_network,
+                "docker_cpus": cfg.exec_docker_cpus,
+                "docker_memory": cfg.exec_docker_memory,
+                "docker_pids_limit": cfg.exec_docker_pids_limit,
+                "docker_readonly_root": cfg.exec_docker_readonly_root,
+            },
+        )
+        cfg.workspace_root = str(workspace_manager.current_root)
+        workspace_manager.sync_to_settings(cfg)
+        active_ws_root = workspace_manager.current_root
+
+        mcp_hub = MCPHubManager(cfg.project_root, active_ws_root)
+        mcp_hub.sandbox_env = workspace_manager.to_sandbox_env()
         policy_engine = PolicyEngine(cfg.resolved_configs_dir() / "security_policy.yaml")
         hitl_manager = HITLManager(timeout_seconds=cfg.approval_timeout_seconds)
         context_manager = ContextManager(
@@ -56,8 +90,9 @@ def create_app(
             preserve_recent=cfg.preserve_recent_turns,
         )
         hooks = load_plugin_hooks()
-        snapshot_manager = SnapshotManager(cfg.resolved_workspace_root())
+        snapshot_manager = SnapshotManager(active_ws_root)
         workspace_context_builder = WorkspaceContextBuilder()
+        skill_manager = SkillManager(project_root=cfg.project_root)
         orchestrator = AgentOrchestrator(
             llm_registry=llm_registry,
             mcp_hub=mcp_hub,
@@ -68,6 +103,7 @@ def create_app(
             max_iterations=cfg.max_iterations,
             snapshot_manager=snapshot_manager,
             workspace_context_builder=workspace_context_builder,
+            skill_manager=skill_manager,
         )
 
         container = AppContainer(
@@ -82,6 +118,8 @@ def create_app(
             orchestrator=orchestrator,
             snapshot_manager=snapshot_manager,
             workspace_context_builder=workspace_context_builder,
+            workspace_manager=workspace_manager,
+            skill_manager=skill_manager,
         )
         app.state.container = container
 
